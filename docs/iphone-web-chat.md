@@ -14,6 +14,8 @@ http://YOUR-PC-NAME:8090
 
 The server must be running (`qwen-start` on the PC, or the logon task). The page asks for the API key.
 
+This page is llama-server on port 8090. It does not go through the Codex proxy on port 8091. Goal-mode fixes and app-tool translation apply to Codex, not to this page.
+
 ## 2. Put it on the Home Screen
 
 1. In Safari, open the Share sheet.

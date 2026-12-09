@@ -66,8 +66,10 @@ The config does **not** set `env_key`. Codex refuses a provider that has both an
 - Downloads `unsloth/Qwen4-35B-A3B-GGUF`, quant `UD-IQ4_XS`, both shards.
 - Writes `api-key.txt` and the user variable `QWEN_API_KEY`.
 - Copies the start, stop, and catalog scripts into the install folder.
-- Writes `%USERPROFILE%\.codex\qwen-local.config.toml`.
-- Adds a marked block to `%USERPROFILE%\.codex\config.toml`. Your default `model` line is not changed. A `.bak-` copy is made first.
+- Writes `qwen.config.json` in the install folder. Every script reads that file. You can edit it later.
+- Writes `%USERPROFILE%\.codex\qwen-local.config.toml`. Its `base_url` is the proxy at `http://127.0.0.1:8091/v1`.
+- Adds a marked block to `%USERPROFILE%\.codex\config.toml` unless you turn that off. The app block uses the same proxy. Your default `model` line is not changed. A `.bak-` copy is made first. Quit the Codex app and open it again so it loads the new block.
+- Copies the proxy to `catalog\catalog-server.py`, with `tool-config.json`. It listens on 127.0.0.1 only. Mac and iPhone clients that use port 8090 skip it.
 - Adds `qwen`, `qwen-start`, `qwen-stop`, and (unless you skipped psmux) `tm`, `tml`, `tmk` to the Windows PowerShell profile and the PowerShell 7 profile.
 - Creates logon tasks named `Qwen server` and `Qwen catalog`. They run with no time limit when Task Scheduler accepts that, so the default 72-hour cutoff does not stop the server.
 - Installs psmux `v3.4.0` from [psmux/psmux](https://github.com/psmux/psmux). The tested notes used psmux and did not record the version. `v3.4.0` is the release this repo pins. Upstream used to publish under `marlocarlo/psmux`.

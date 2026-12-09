@@ -2,15 +2,16 @@
 # Launch with: codex --profile qwen-local
 # The qwen command does that for you.
 #
-# This file does not set env_key. Both the CLI and the Codex desktop app use
-# the auth command below. Codex refuses a provider that sets env_key and an
-# auth command together. Do not add env_key to this file or to config.toml.
+# This file does not set env_key. The auth command below reads QWEN_API_KEY.
+# Codex refuses a provider that sets env_key and an auth command together.
+# base_url is the local proxy (port 8091 by default), not llama-server.
+# A Mac or phone that opens port 8090 skips this proxy.
 
 review_model = "qwen4-35b-a3b"
 model_catalog_json = "__CATALOG_JSON__"
 model = "qwen4-35b-a3b"
 model_provider = "qwen-local"
-model_reasoning_effort = "high"
+model_reasoning_effort = "__EFFORT__"
 model_context_window = __CONTEXT__
 model_auto_compact_token_limit = __COMPACT__
 web_search = "disabled"
@@ -28,5 +29,5 @@ command = "powershell.exe"
 args = ["-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write([Environment]::GetEnvironmentVariable('QWEN_API_KEY','User'))"]
 
 [features]
-apps = false
-plugins = false
+apps = __APPS__
+plugins = __PLUGINS__

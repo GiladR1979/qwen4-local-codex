@@ -3,10 +3,10 @@
     Start the localhost Codex model catalog if it is not already serving.
 
 .DESCRIPTION
-    Serves codex\models.json on 127.0.0.1 only. The tested port is 8091.
-    The Codex desktop app reads this URL from config.toml. The process is hidden
-    and writes logs\catalog-server.log. The tested notes used pythonw with no log.
-    This script uses python.exe so a failure is visible in that log.
+    Serves catalog\models.json and proxies /v1 to llama-server. Listens on 127.0.0.1
+    only. The tested port is 8091. Codex on this PC uses that proxy as its base_url.
+    The process is hidden. The proxy writes logs\proxy.log. This script also redirects
+    the process streams to logs\catalog-server.log. The tested logon task used pythonw.
 #>
 [CmdletBinding()]
 param()
@@ -24,8 +24,8 @@ if (-not (Test-Path -LiteralPath $common)) {
 $settings = Get-QwenConfig -InstallDir $PSScriptRoot
 $port = [int](Get-QwenSetting $settings 'catalogPort' 8091)
 $python = [string](Get-QwenSetting $settings 'pythonExe' '')
-$scriptPath = Join-Path $PSScriptRoot 'codex\catalog-server.py'
-$catalog = Join-Path $PSScriptRoot 'codex\models.json'
+$scriptPath = Join-Path $PSScriptRoot 'catalog\catalog-server.py'
+$catalog = Join-Path $PSScriptRoot 'catalog\models.json'
 
 if (-not (Test-Path -LiteralPath $scriptPath)) {
     throw "Catalog server script not found: $scriptPath"
@@ -58,7 +58,12 @@ $log = Join-Path $logDir 'catalog-server.log'
 $outLog = Join-Path $logDir 'catalog-server.out.log'
 $work = Split-Path -Parent $scriptPath
 
-$proc = Start-Process -FilePath $python -ArgumentList @($scriptPath, '--port', "$port") -WorkingDirectory $work -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput $outLog -PassThru
+# The proxy binds QWEN_PROXY_PORT. INSTALL_ROOT and QWEN_ROOT both name this install folder.
+$env:INSTALL_ROOT = $PSScriptRoot
+$env:QWEN_ROOT = $PSScriptRoot
+$env:QWEN_PROXY_PORT = "$port"
+$env:QWEN_LLAMA_PORT = "$([int](Get-QwenSetting $settings 'port' 8090))"
+$proc = Start-Process -FilePath $python -ArgumentList @($scriptPath) -WorkingDirectory $work -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput $outLog -PassThru
 Start-Sleep -Seconds 1
 if (Test-CatalogUp) {
     Write-Host "Catalog server started (PID $($proc.Id)) on http://127.0.0.1:$port/codex/models"

@@ -2,6 +2,14 @@
 
 These are the failures from the tested setup, plus the checks the installer adds so a clean PC can reach that setup. Speeds and "this worked" claims are only the ones in the tested notes.
 
+## Cannot determine type of 'item'
+
+Codex goal mode adds a `function_call_output` that has no `call_id`. llama.cpp b13098 rejects that on `/v1/responses`. Later messages in the same chat fail too, because the item is sent again.
+
+On the PC, Codex must use the proxy at `http://127.0.0.1:8091/v1`, not port 8090. The proxy rewrites that item into a normal user message. `qwen` starts the proxy if it is down. Quit the Codex desktop app and open it again after the provider `base_url` changes. Until you do, the app can keep using the old address.
+
+A Mac `qwen` command and an iPhone SSH session open port 8090 on the PC. They skip the proxy, so this error can still happen there. The proxy listens on 127.0.0.1 only.
+
 ## The server never becomes healthy
 
 `qwen` waits about three minutes and then points at `logs\llama-server.log`.
@@ -29,6 +37,10 @@ args = ["-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write([Envi
 ```
 
 It prints the user variable with no extra newline. The key in `api-key.txt` is the same string. llama-server reads the file line by line.
+
+## The Codex app still uses the old settings
+
+The desktop app reads `config.toml` and the provider when it starts. After `install.ps1`, or after you edit `qwen.config.json` tool mode, quit the app completely and open it again. A new `qwen` session in a terminal picks up the profile on the next launch.
 
 ## Model provider unavailable (qwen-local)
 

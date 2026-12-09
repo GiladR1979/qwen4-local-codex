@@ -69,6 +69,11 @@ def main() -> int:
         help="Optional CODEX_HOME. The tested helper accepted this as a second argument.",
     )
     parser.add_argument(
+        "--path",
+        default="",
+        help="Optional project path passed to thread/resume. The tested helper took this as a third argument.",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=600,
@@ -125,7 +130,10 @@ def main() -> int:
                 continue
             if message.get("id") == 1 and "result" in message:
                 send({"method": "initialized"})
-                send({"id": 2, "method": "thread/resume", "params": {"threadId": thread_id}})
+                resume = {"threadId": thread_id}
+                if args.path:
+                    resume["path"] = args.path
+                send({"id": 2, "method": "thread/resume", "params": resume})
             elif message.get("id") == 2:
                 if "error" in message:
                     print("thread/resume failed. Is the Codex app still open on this thread?", file=sys.stderr)

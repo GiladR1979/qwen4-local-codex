@@ -17,7 +17,7 @@ jobs:
       - name: python syntax
         run: python3 -m py_compile tools/compact-thread.py scripts/catalog-server.py
       - name: json
-        run: python3 -m json.tool templates/models.json >/dev/null && python3 -m json.tool templates/qwen.settings.example.json >/dev/null
+        run: python3 -m json.tool templates/models.json >/dev/null && python3 -m json.tool templates/qwen.config.example.json >/dev/null && python3 -m json.tool templates/tool-config.json >/dev/null
       - name: unexpected addresses
         run: |
           set -euo pipefail

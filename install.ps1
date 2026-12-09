@@ -55,8 +55,39 @@
     or when you pass this parameter yourself.
 
 .PARAMETER GpuPowerLimitWatts
-    -1 asks, 0 skips, any other value is passed to nvidia-smi -pl.
-    The tested 3090 used 200. That card's stock limit is 350 W and its minimum is 100 W.
+    -1 asks, 0 leaves the GPU power limit alone, any other value is checked against
+    nvidia-smi and applied. The default is off. On the tested 3090 the task is 250 W
+    now (it was 200, then 150). Only 200 W has a measured speed (about 99 tok/s).
+
+.PARAMETER MaxRamGB
+    Hard working-set cap in GB. -1 uses the suggestion (a quarter of system RAM, at most 8,
+    and 0 when RAM is under 16 GB). 0 turns the cap off. 8 GB was measured on the 32 GB test PC.
+    This is not a commit limit.
+
+.PARAMETER GpuLayers
+    llama-server -ngl. -1 uses 99. Lowering this was not benchmarked on its own.
+    Use -CpuMoe to move MoE layers to RAM. That is the offload that was measured.
+
+.PARAMETER KvCacheType
+    KV cache type for -ctk and -ctv. Empty uses q8_0, which is what was tested.
+
+.PARAMETER ToolMode
+    search or triggers. Empty uses search. The proxy reads this from qwen.config.json.
+
+.PARAMETER ModelDir
+    Folder for the GGUF files. Empty uses models\<repo name> under the install folder.
+
+.PARAMETER NoThink
+    Start the server in the tested non-thinking sampler. Thinking is the default.
+
+.PARAMETER NoMtp
+    Do not pass the tested MTP draft flags. MTP is on unless you set this.
+
+.PARAMETER NoCodexApps
+    Leave Codex apps and plugins off in the qwen profile. The tested profile turns both on.
+
+.PARAMETER SkipCodexAppProvider
+    Do not add the qwen-local provider to the main Codex config.toml. The CLI profile is still written.
 
 .PARAMETER BindHost
     Empty lets the installer choose: 127.0.0.1, or 0.0.0.0 when remote access is enabled.
@@ -143,7 +174,16 @@ param(
     [string]$PsmuxVersion = 'v3.4.0',
     [string]$PsmuxSha256 = 'a66b6be7c13c6fa0dc3660a267b9e34eaa91a4eb7f07fbd55a0468018bd0f721',
     [int]$GpuPowerLimitWatts = -1,
+    [double]$MaxRamGB = -1,
+    [int]$GpuLayers = -1,
+    [string]$KvCacheType = '',
+    [string]$ToolMode = '',
+    [string]$ModelDir = '',
     [string]$BindHost = '',
+    [switch]$NoThink,
+    [switch]$NoMtp,
+    [switch]$NoCodexApps,
+    [switch]$SkipCodexAppProvider,
     [switch]$RemoteAccess,
     [switch]$SkipRemoteAccess,
     [string]$SshPublicKey = '',
@@ -912,6 +952,70 @@ function Stop-OurCatalog {
     }
 }
 
+function Get-GpuPowerRange {
+    param([Parameter(Mandatory = $true)][string]$NvidiaSmi)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $text = @(& $NvidiaSmi -q -d POWER) -join "`n"
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prev
+    if ($code -ne 0 -or [string]::IsNullOrWhiteSpace($text)) {
+        return $null
+    }
+    $minW = $null
+    $maxW = $null
+    if ($text -match 'Min Power Limit\s*:\s*([0-9.]+)\s*W') { $minW = [double]$Matches[1] }
+    if ($text -match 'Max Power Limit\s*:\s*([0-9.]+)\s*W') { $maxW = [double]$Matches[1] }
+    if ($null -eq $minW -or $null -eq $maxW) { return $null }
+    return [pscustomobject]@{ Min = $minW; Max = $maxW }
+}
+
+function Get-SuggestedRamCapGb {
+    param([Parameter(Mandatory = $true)][double]$RamGb)
+    # 8 GB was measured on the 32 GB test PC (about a quarter of that RAM, and also the cap we keep).
+    # Below 16 GB the suggestion is off. That case was not measured.
+    if ($RamGb -lt 16) { return 0 }
+    $quarter = [int][math]::Floor($RamGb / 4)
+    if ($quarter -gt 8) { return 8 }
+    if ($quarter -lt 1) { return 0 }
+    return $quarter
+}
+
+function Get-VramSuggestion {
+    param([Parameter(Mandatory = $true)][int]$Mib)
+    $gb = $Mib / 1024.0
+    if ($gb -ge 20) {
+        return [pscustomobject]@{
+            Context = 131072
+            CpuMoe = 0
+            Tested = $true
+            Note = '24 GB class: context 131072 and no CPU offload. This is the setup measured on the RTX 3090 (121.8 tok/s).'
+        }
+    }
+    if ($gb -ge 15) {
+        return [pscustomobject]@{
+            Context = 65536
+            CpuMoe = 24
+            Tested = $false
+            Note = 'UNTESTED suggestion for about 16 GB. On the 3090, --n-cpu-moe 24 freed about 9.9 GB at 131k, and 64k context freed about 1.4 GB in a separate all-on-GPU run. Those two changes were not measured together.'
+        }
+    }
+    if ($gb -ge 11) {
+        return [pscustomobject]@{
+            Context = 65536
+            CpuMoe = 41
+            Tested = $false
+            Note = 'UNTESTED suggestion for about 12 GB. On the 3090, putting all 41 MoE layers on the CPU freed about 17.1 GB at 131k (24.7 tok/s).'
+        }
+    }
+    return [pscustomobject]@{
+        Context = 32768
+        CpuMoe = 41
+        Tested = $false
+        Note = 'UNTESTED suggestion for about 8 GB. The largest measured offload was all 41 MoE layers, and that run was at 131k on a 24 GB card. A 32768 context was not measured. This may still not fit.'
+    }
+}
+
 function Invoke-Main {
     if ($env:OS -ne 'Windows_NT') {
         throw 'install.ps1 runs on Windows. On a Mac, run mac/install.sh from this repo.'
@@ -939,6 +1043,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         'scripts\Qwen.Common.ps1',
         'scripts\catalog-server.py',
         'templates\models.json',
+        'templates\tool-config.json',
         'templates\qwen-local.config.toml',
         'templates\config.toml.fragment',
         'templates\psmux.conf',
@@ -987,12 +1092,13 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         }
     }
     if ($maxMib -lt 20000) {
-        Write-Host "The largest GPU has $maxMib MiB. The tested card had 24 GB. UD-IQ4_XS at 131k context was not tested on a smaller card."
-        if (-not $AllowSmallGpu -and -not (Read-UserYesNo -Prompt 'Continue anyway' -DefaultYes $false)) {
-            throw 'Stopped because the GPU is smaller than the tested 24 GB card.'
+        Write-Host "The largest GPU has $maxMib MiB. The only measured card was an RTX 3090 with 24 GB."
+        Write-Host 'The installer will suggest a context length and a CPU offload for this size. That suggestion was not measured.'
+        if (-not $AllowSmallGpu -and -not (Read-UserYesNo -Prompt 'Continue with the suggestion for this GPU' -DefaultYes $true)) {
+            throw 'Stopped. The tested quant and context were measured on a 24 GB card only.'
         }
     } elseif ($maxMib -lt 23000) {
-        Write-Host 'This GPU has less memory than the tested RTX 3090 24 GB. The all-on-GPU setup may run out of VRAM.'
+        Write-Host 'This GPU has less memory than the tested RTX 3090 24 GB. The suggestion below was not measured on this size.'
     }
 
     $os = Get-CimInstance Win32_OperatingSystem
@@ -1021,37 +1127,83 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     New-Item -ItemType Directory -Path $chosenDir -Force | Out-Null
 
-    $context = $ContextSize
-    if ($context -le 0) {
-        if ($NonInteractive) {
-            $context = 131072
-        } else {
-            Write-Host 'Context length. Tested on the 3090:'
-            Write-Host '  131072  about 121.8 tok/s, the default'
-            Write-Host '  65536   about 125.5 tok/s, and about 1.4 GB less VRAM'
-            $context = Read-UserInt -Prompt 'Context length' -Default 131072 -Min 4096 -Max 1048576
-        }
+    $plan = Get-VramSuggestion -Mib $maxMib
+    $suggestRam = Get-SuggestedRamCapGb -RamGb $ramGb
+    $suggestContext = $plan.Context
+    $suggestMoe = $plan.CpuMoe
+    if ($PSBoundParameters.ContainsKey('ContextSize') -and $ContextSize -gt 0) { $suggestContext = $ContextSize }
+    if ($PSBoundParameters.ContainsKey('CpuMoe') -and $CpuMoe -ge 0) { $suggestMoe = $CpuMoe }
+    $suggestRamUse = $suggestRam
+    if ($PSBoundParameters.ContainsKey('MaxRamGB') -and $MaxRamGB -ge 0) { $suggestRamUse = $MaxRamGB }
+    $suggestKv = 'q8_0'
+    if (-not [string]::IsNullOrWhiteSpace($KvCacheType)) { $suggestKv = $KvCacheType }
+    $suggestLayers = 99
+    if ($GpuLayers -ge 0) { $suggestLayers = $GpuLayers }
+    $suggestTool = 'search'
+    if (-not [string]::IsNullOrWhiteSpace($ToolMode)) { $suggestTool = $ToolMode.ToLowerInvariant() }
+    $suggestThink = -not $NoThink
+    $suggestMtp = -not $NoMtp
+    $suggestApps = -not $NoCodexApps
+    $suggestLogon = -not $NoLogonServer
+    $suggestAppProvider = -not $SkipCodexAppProvider
+
+    Write-Host ''
+    Write-Host 'Suggested settings for this PC' -ForegroundColor Green
+    Write-Host $plan.Note
+    Write-Host ("  context length     {0}" -f $suggestContext)
+    Write-Host ("  MoE layers on CPU  {0}   (--n-cpu-moe)" -f $suggestMoe)
+    Write-Host ("  GPU layers (-ngl)  {0}" -f $suggestLayers)
+    Write-Host ("  KV cache           {0}" -f $suggestKv)
+    Write-Host ("  RAM cap            {0} GB   (0 = off)" -f $suggestRamUse)
+    Write-Host '  GPU power limit    off unless you set one'
+    Write-Host ("  model              {0}  {1}" -f $ModelRepo, $Quant)
+    Write-Host ("  thinking           {0}" -f $(if ($suggestThink) { 'on' } else { 'off' }))
+    Write-Host ("  MTP drafts         {0}" -f $(if ($suggestMtp) { 'on' } else { 'off' }))
+    Write-Host ("  tool mode          {0}" -f $suggestTool)
+    Write-Host ("  Codex apps/plugins {0}" -f $(if ($suggestApps) { 'on' } else { 'off' }))
+    Write-Host 'Only the RTX 3090 at 24 GB was measured. Other rows in docs/tuning.md are suggestions. Edit qwen.config.json later to change any of this.'
+
+    $accept = $true
+    if (-not $NonInteractive) {
+        $accept = Read-UserYesNo -Prompt 'Use these settings' -DefaultYes $true
     }
+    if (-not $accept) {
+        $suggestContext = Read-UserInt -Prompt 'Context length' -Default $suggestContext -Min 4096 -Max 1048576
+        $suggestMoe = Read-UserInt -Prompt 'MoE layers on the CPU (--n-cpu-moe)' -Default $suggestMoe -Min 0 -Max 256
+        $suggestLayers = Read-UserInt -Prompt 'GPU layers (-ngl)' -Default $suggestLayers -Min 0 -Max 999
+        $kvAnswer = Read-UserLine -Prompt 'KV cache type (q8_0 was tested)' -Default $suggestKv
+        if (-not [string]::IsNullOrWhiteSpace($kvAnswer)) { $suggestKv = $kvAnswer.Trim() }
+        $suggestRamUse = Read-UserInt -Prompt 'RAM cap in GB (0 = off)' -Default ([int]$suggestRamUse) -Min 0 -Max 256
+        $repoAnswer = Read-UserLine -Prompt 'Hugging Face model repo' -Default $ModelRepo
+        if (-not [string]::IsNullOrWhiteSpace($repoAnswer)) { $ModelRepo = $repoAnswer.Trim() }
+        $quantAnswer = Read-UserLine -Prompt 'Quant folder' -Default $Quant
+        if (-not [string]::IsNullOrWhiteSpace($quantAnswer)) { $Quant = $quantAnswer.Trim() }
+        $suggestThink = Read-UserYesNo -Prompt 'Thinking mode on' -DefaultYes $suggestThink
+        $suggestMtp = Read-UserYesNo -Prompt 'MTP speculative decoding on' -DefaultYes $suggestMtp
+        $toolAnswer = Read-UserLine -Prompt 'Tool mode: search or triggers' -Default $suggestTool
+        if ($toolAnswer -eq 'search' -or $toolAnswer -eq 'triggers') { $suggestTool = $toolAnswer }
+        $suggestApps = Read-UserYesNo -Prompt 'Enable Codex apps and plugins in the qwen profile' -DefaultYes $suggestApps
+        $suggestLogon = Read-UserYesNo -Prompt 'Start the server and the proxy when you sign in' -DefaultYes $suggestLogon
+        $suggestAppProvider = Read-UserYesNo -Prompt 'Add the provider to the Codex desktop app config' -DefaultYes $suggestAppProvider
+    }
+
+    $context = [int]$suggestContext
+    $moe = [int]$suggestMoe
+    $gpuLayerCount = [int]$suggestLayers
+    $kvType = [string]$suggestKv
+    $ramCap = [double]$suggestRamUse
+    $thinkingOn = [bool]$suggestThink
+    $mtpOn = [bool]$suggestMtp
+    $toolModeName = [string]$suggestTool
+    $appsOn = [bool]$suggestApps
+    $logonOn = [bool]$suggestLogon
+    $appProviderOn = [bool]$suggestAppProvider
     if ($context -ne 131072 -and $context -ne 65536) {
-        Write-Host "$context was not a measured context length. Only 131072 and 65536 were benchmarked. It may run out of VRAM."
-        if (-not (Read-UserYesNo -Prompt 'Use this context length anyway' -DefaultYes $false)) {
-            throw 'Stopped before changing the context length.'
-        }
+        Write-Host "$context was not a measured context length. Only 131072 and 65536 were benchmarked."
     }
     $compact = Get-AutoCompactLimit -Context $context
     if ($context -ne 131072) {
         Write-Host "Auto-compact token limit will be $compact. Only 110000 at context 131072 was tested. Other sizes keep the same 21072-token gap and were not measured."
-    }
-
-    $moe = $CpuMoe
-    if ($moe -lt 0) {
-        if ($NonInteractive) {
-            $moe = 0
-        } else {
-            Write-Host 'CPU offload (--n-cpu-moe). 0 keeps every layer on the GPU. That was the fastest test (121.8 tok/s).'
-            Write-Host 'Measured offload: 8 (70.9 tok/s), 16 (50.3), 24 (38.3). The notes also measured all 41 MoE layers on the CPU (24.7 tok/s).'
-            $moe = Read-UserInt -Prompt 'MoE layers on the CPU' -Default 0 -Min 0 -Max 256
-        }
     }
     if (@(0, 8, 16, 24, 41) -notcontains $moe) {
         Write-Host "$moe was not one of the measured --n-cpu-moe values (0, 8, 16, 24, or all 41 layers)."
@@ -1095,24 +1247,34 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     $sessionDir = [System.IO.Path]::GetFullPath($sessionDir)
 
+    $powerRange = Get-GpuPowerRange -NvidiaSmi $gpu.NvidiaSmi
+    if ($null -ne $powerRange) {
+        Write-Host ("This GPU accepts a power limit from {0} W to {1} W. The installer will not change it unless you set one." -f $powerRange.Min, $powerRange.Max)
+    } else {
+        Write-Host 'Could not read the GPU power range from nvidia-smi -q -d POWER. The power limit stays off unless you set one and the card accepts it.'
+    }
     $watts = $GpuPowerLimitWatts
     if ($watts -lt 0) {
-        if ($NonInteractive) {
+        if ($NonInteractive -or $accept) {
             $watts = 0
         } else {
-            Write-Host 'GPU power cap. Press Enter to skip. The tested 3090 used 200 W (about 121 tok/s down to about 99).'
-            Write-Host 'That card allows 100 W through 350 W. Other cards differ, and nvidia-smi rejects a value the card does not allow.'
+            Write-Host 'Press Enter to leave the power limit alone. The tested 3090 task is 250 W now. Only 200 W was timed (about 121 tok/s down to about 99).'
             while ($true) {
-                $text = Read-UserLine -Prompt 'Power cap in watts' -Default ''
+                $text = Read-UserLine -Prompt 'Power cap in watts, or Enter to skip' -Default ''
                 if ([string]::IsNullOrWhiteSpace($text)) { $watts = 0; break }
                 $parsed = 0
-                if (-not [int]::TryParse($text, [ref]$parsed) -or $parsed -lt 50 -or $parsed -gt 600) {
-                    Write-Host 'Enter a whole number from 50 to 600, or press Enter to skip.'
+                if (-not [int]::TryParse($text, [ref]$parsed)) {
+                    Write-Host 'Enter a whole number, or press Enter to skip.'
                     continue
                 }
                 $watts = $parsed
                 break
             }
+        }
+    }
+    if ($watts -gt 0 -and $null -ne $powerRange) {
+        if ($watts -lt $powerRange.Min -or $watts -gt $powerRange.Max) {
+            throw ("{0} W is outside this GPU's power range ({1} W to {2} W). Pick a value inside that range, or 0 to leave the limit alone." -f $watts, $powerRange.Min, $powerRange.Max)
         }
     }
 
@@ -1145,7 +1307,14 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     Write-Host 'The app ignores CLI profiles. The provider block in the main config.toml is what the app uses.'
 
     $modelRootName = ($ModelRepo -split '/')[-1]
-    $modelRoot = Join-Path $chosenDir (Join-Path 'models' $modelRootName)
+    if (-not [string]::IsNullOrWhiteSpace($ModelDir)) {
+        if ($ModelDir -notmatch '^[A-Za-z]:\\') {
+            throw 'ModelDir must be a local path such as C:\Qwen\models.'
+        }
+        $modelRoot = [System.IO.Path]::GetFullPath($ModelDir)
+    } else {
+        $modelRoot = Join-Path $chosenDir (Join-Path 'models' $modelRootName)
+    }
     $files = Get-ModelFileListing -Repo $ModelRepo -QuantName $Quant
     $usedLiveListing = $true
     if ($null -eq $files -or @($files).Count -eq 0) {
@@ -1308,7 +1477,12 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
             }
             if ($firstRelative -eq '' -or $file.RelativePath -like '*-00001-of-*') {
                 if ($file.RelativePath -like '*-00001-of-*' -or $firstRelative -eq '') {
-                    $firstRelative = (Join-Path (Join-Path 'models' $modelRootName) $relativeWin)
+                    $fullModel = Join-Path $modelRoot $relativeWin
+                    if ($fullModel.StartsWith($chosenDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $firstRelative = $fullModel.Substring($chosenDir.Length).TrimStart('\')
+                    } else {
+                        $firstRelative = $fullModel
+                    }
                 }
             }
         }
@@ -1361,10 +1535,15 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         Unblock-File -LiteralPath $dest
     }
     $codexRuntime = Join-Path $chosenDir 'codex'
+    $catalogRuntime = Join-Path $chosenDir 'catalog'
     New-Item -ItemType Directory -Path $codexRuntime -Force | Out-Null
-    $catalogCopy = Join-Path $codexRuntime 'catalog-server.py'
+    New-Item -ItemType Directory -Path $catalogRuntime -Force | Out-Null
+    $catalogCopy = Join-Path $catalogRuntime 'catalog-server.py'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'scripts\catalog-server.py') -Destination $catalogCopy -Force
     Unblock-File -LiteralPath $catalogCopy
+    $toolConfig = Read-Utf8File -Path (Join-Path $PSScriptRoot 'templates\tool-config.json')
+    $toolConfig = [regex]::Replace($toolConfig, '("mode"\s*:\s*)"[^"]*"', ('${1}"' + $toolModeName + '"'))
+    Write-Utf8File -Path (Join-Path $catalogRuntime 'tool-config.json') -Text $toolConfig
     $toolDir = Join-Path $chosenDir 'tools'
     New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\compact-thread.py') -Destination (Join-Path $toolDir 'compact-thread.py') -Force
@@ -1381,14 +1560,31 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
 
     $settings = [ordered]@{
-        version = 1
+        version = 2
         installDir = $chosenDir
+        modelDir = $modelRoot
         port = $Port
         catalogPort = $CatalogPort
         contextSize = $context
         autoCompactTokenLimit = $compact
         bindHost = $bind
         cpuMoe = $moe
+        gpuLayers = $gpuLayerCount
+        kvCacheType = $kvType
+        maxRamGB = $ramCap
+        gpuPowerLimitWatts = $watts
+        thinking = $thinkingOn
+        mtp = $mtpOn
+        mtpDraftMax = 2
+        toolMode = $toolModeName
+        codexApps = $appsOn
+        codexPlugins = $appsOn
+        logonTasks = $logonOn
+        codexAppProvider = $appProviderOn
+        sampling = [ordered]@{
+            thinking = [ordered]@{ temp = 1.0; topP = 0.95; topK = 20; minP = 0; presencePenalty = 0 }
+            noThink = [ordered]@{ temp = 0.7; topP = 0.8; topK = 20; minP = 0; presencePenalty = 1.5 }
+        }
         modelAlias = 'qwen4-35b-a3b'
         modelRelativePath = $firstRelative
         llamaCppVersion = $LlamaCppVersion
@@ -1400,20 +1596,32 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         pythonExe = $python
         psmuxVersion = $PsmuxVersion
     }
-    Write-Utf8File -Path (Join-Path $chosenDir 'qwen.settings.json') -Text (($settings | ConvertTo-Json -Depth 6) + "`r`n")
+    Write-Utf8File -Path (Join-Path $chosenDir 'qwen.config.json') -Text (($settings | ConvertTo-Json -Depth 8) + "`r`n")
+    Write-Host "Wrote $(Join-Path $chosenDir 'qwen.config.json'). Edit that file and restart the server to change settings."
 
     $modelJson = Read-Utf8File -Path (Join-Path $PSScriptRoot 'templates\models.json')
     $modelJson = [regex]::Replace($modelJson, '("context_window"\s*:\s*)\d+', ('${1}' + $context))
     $modelJson = [regex]::Replace($modelJson, '("max_context_window"\s*:\s*)\d+', ('${1}' + $context))
     $modelJson = [regex]::Replace($modelJson, '("auto_compact_token_limit"\s*:\s*)\d+', ('${1}' + $compact))
-    Write-Utf8File -Path (Join-Path $codexRuntime 'models.json') -Text $modelJson
+    $searchFlag = 'false'
+    if ($toolModeName -eq 'search') { $searchFlag = 'true' }
+    $modelJson = [regex]::Replace($modelJson, '("supports_search_tool"\s*:\s*)(true|false)', ('${1}' + $searchFlag))
+    $modelJson = $modelJson.Replace('"llama.cpp llama-server"', '"llama.cpp on the Windows PC, port 8090"')
+    Write-Utf8File -Path (Join-Path $catalogRuntime 'models.json') -Text $modelJson
+    Write-Utf8File -Path (Join-Path $codexRuntime 'qwen4-model.json') -Text $modelJson
 
     $tomlDir = ($chosenDir -replace '\\', '/')
+    $appsFlag = 'false'
+    if ($appsOn) { $appsFlag = 'true' }
+    $proxyBase = "http://127.0.0.1:$CatalogPort/v1"
     $profileToml = Expand-TemplateFile -Path (Join-Path $PSScriptRoot 'templates\qwen-local.config.toml') -Map @{
-        '__CATALOG_JSON__' = "$tomlDir/codex/models.json"
-        '__BASE_URL__' = "http://127.0.0.1:$Port/v1"
+        '__CATALOG_JSON__' = "$tomlDir/codex/qwen4-model.json"
+        '__BASE_URL__' = $proxyBase
         '__CONTEXT__' = "$context"
         '__COMPACT__' = "$compact"
+        '__APPS__' = $appsFlag
+        '__PLUGINS__' = $appsFlag
+        '__EFFORT__' = 'xhigh'
     }
     $codexHome = Join-Path $env:USERPROFILE '.codex'
     if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
@@ -1430,10 +1638,18 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
 
     $fragment = Expand-TemplateFile -Path (Join-Path $PSScriptRoot 'templates\config.toml.fragment') -Map @{
         '__CATALOG_URL__' = "http://127.0.0.1:$CatalogPort/codex/models"
-        '__BASE_URL__' = "http://127.0.0.1:$Port/v1"
+        '__BASE_URL__' = $proxyBase
     }
     $mainConfig = Join-Path $codexHome 'config.toml'
-    Update-MarkedFile -Path $mainConfig -Block $fragment -CommentOldProvider
+    if ($appProviderOn) {
+        Update-MarkedFile -Path $mainConfig -Block $fragment -CommentOldProvider
+    } elseif ((Test-Path -LiteralPath $mainConfig) -and (Read-Utf8File -Path $mainConfig).Contains($script:ManagedBegin)) {
+        Backup-UserFile -Path $mainConfig
+        $pattern = [regex]::Escape($script:ManagedBegin) + '[\s\S]*?' + [regex]::Escape($script:ManagedEnd) + '\r?\n?'
+        $cleared = [regex]::Replace((Read-Utf8File -Path $mainConfig), $pattern, '')
+        Write-Utf8File -Path $mainConfig -Text $cleared
+        Write-Host 'Removed the qwen-local provider from the Codex app config.'
+    }
     $mainText = Read-Utf8File -Path $mainConfig
     if ($mainText -match '(?m)^[ \t]*env_key\b') {
         Write-Host 'WARNING: config.toml still has an uncommented env_key line.' -ForegroundColor Yellow
@@ -1444,7 +1660,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
 
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    if (-not $NoLogonServer) {
+    if ($logonOn) {
         $startArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$chosenDir\start-qwen.ps1`""
         Register-QwenLogonTask -Name 'Qwen server' -Execute $psExe -Arguments $startArgs -WorkingDirectory $chosenDir
         if (-not [string]::IsNullOrWhiteSpace($python)) {
@@ -1452,6 +1668,14 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
             Register-QwenLogonTask -Name 'Qwen catalog' -Execute $psExe -Arguments $catArgs -WorkingDirectory $chosenDir
         } else {
             Write-Host 'The catalog logon task was not created because Python is missing. Install Python and run this installer again.'
+        }
+    } else {
+        foreach ($taskName in @('Qwen server', 'Qwen catalog')) {
+            $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            if ($existingTask) {
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+                Write-Host "Removed logon task: $taskName"
+            }
         }
     }
 
@@ -1654,9 +1878,11 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     Write-Host ''
     Write-Host 'Open a new PowerShell window and type:  qwen'
     Write-Host 'Stop the server with:  qwen-stop'
-    if (-not $NoLogonServer) {
-        Write-Host 'The server and the catalog are scheduled to start when you sign in to Windows.'
+    if ($logonOn) {
+        Write-Host 'The server and the catalog proxy are scheduled to start when you sign in to Windows.'
     }
+    Write-Host "Codex on this PC uses http://127.0.0.1:$CatalogPort/v1 (the proxy). A Mac or phone that opens port $Port talks to llama-server directly and skips the proxy."
+    Write-Host 'Quit the Codex desktop app and open it again after this install so it reads the new provider.'
     Write-Host 'Next, if you want the Mac or the iPhone: docs\tailscale.md in this repo (a copy is also under the install folder).'
     Write-Host 'The Mac setup script is mac\install.sh. It stores the key in the macOS Keychain.'
 }

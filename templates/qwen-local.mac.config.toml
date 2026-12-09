@@ -1,5 +1,7 @@
 # Mac Codex CLI profile for a Qwen server running on another computer.
-# The zsh qwen function sets QWEN_API_KEY for that one command and replaces base_url.
+# The zsh qwen function sets QWEN_API_KEY for that one command and replaces base_url
+# with http://THE-PC:8090/v1. That talks to llama-server directly and skips the
+# Windows proxy on port 8091, so goal-mode fixes and app-tool translation do not apply.
 # Use the qwen command. A bare `codex --profile qwen-local` would call this Mac, not the PC.
 #
 # This file uses env_key only. It does not set an auth command.

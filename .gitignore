@@ -2,6 +2,7 @@
 *.log
 api-key.txt
 qwen.settings.json
+qwen.config.json
 qwen.install-state.json
 __pycache__/
 *.pyc

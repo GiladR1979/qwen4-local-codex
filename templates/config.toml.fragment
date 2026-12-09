@@ -1,5 +1,6 @@
 # BEGIN qwen-local (managed by qwen4-local-codex install.ps1)
-# Local Qwen provider for the Codex desktop app and the Codex CLI.
+# Local Qwen provider for the Codex desktop app.
+# base_url is the proxy on this PC. Quit the Codex app and reopen it after this block changes.
 # This block does not set your default model.
 # Windows uses an auth command, not env_key. Codex refuses a provider that sets both.
 

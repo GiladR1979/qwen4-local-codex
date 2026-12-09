@@ -32,6 +32,7 @@ if (-not (Test-Path -LiteralPath $common)) {
 
 $settings = Get-QwenConfig -InstallDir $PSScriptRoot
 $port = [int](Get-QwenSetting $settings 'port' 8090)
+$catalogPort = [int](Get-QwenSetting $settings 'catalogPort' 8091)
 
 function Test-QwenHealth {
     try {
@@ -66,6 +67,35 @@ if (-not $up) {
             Get-Content -LiteralPath $log -Tail 40 | ForEach-Object { Write-Host $_ }
         }
         exit 1
+    }
+}
+
+function Test-CatalogUp {
+    try {
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$catalogPort/codex/models" -UseBasicParsing -TimeoutSec 2
+        return ($resp.StatusCode -eq 200)
+    } catch {
+        return $false
+    }
+}
+
+# Codex on this PC talks to the proxy, not to llama-server directly.
+if (-not (Test-CatalogUp)) {
+    Write-Host "Starting the catalog proxy on port $catalogPort..."
+    try {
+        Start-ScheduledTask -TaskName 'Qwen catalog' -ErrorAction Stop
+    } catch {
+        Write-Host 'The Qwen catalog scheduled task did not start. Trying start-catalog.ps1.'
+    }
+    Start-Sleep -Seconds 3
+    if (-not (Test-CatalogUp)) {
+        $startCatalog = Join-Path $PSScriptRoot 'start-catalog.ps1'
+        if (Test-Path -LiteralPath $startCatalog) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $startCatalog | Out-Null
+        }
+    }
+    if (-not (Test-CatalogUp)) {
+        Write-Host "The catalog proxy is not answering on port $catalogPort. Codex goal mode and app tools need it. See logs\catalog-server.log and logs\proxy.log." -ForegroundColor Yellow
     }
 }
 

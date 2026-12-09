@@ -11,12 +11,12 @@
     restored when this installer made them and the state file is still present.
 
 .PARAMETER InstallDir
-    Folder that contains qwen.settings.json. If omitted, the script reads the
+    Folder that contains qwen.config.json. If omitted, the script reads the
     path from your PowerShell profile, then tries C:\Qwen.
 
 .PARAMETER RemoveFiles
     Delete the install folder, including the model. Refuses to delete a folder
-    that does not contain qwen.settings.json.
+    that does not contain qwen.config.json.
 
 .PARAMETER Yes
     Skip the confirmation prompt. With -RemoveFiles, also skip the DELETE prompt.
@@ -164,7 +164,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($root)) {
         $root = Get-InstallDirFromProfile
     }
-    if ([string]::IsNullOrWhiteSpace($root) -and (Test-Path -LiteralPath 'C:\Qwen\qwen.settings.json')) {
+    if ([string]::IsNullOrWhiteSpace($root) -and (Test-Path -LiteralPath 'C:\Qwen\qwen.config.json')) {
         $root = 'C:\Qwen'
     }
     if ([string]::IsNullOrWhiteSpace($root)) {
@@ -350,9 +350,9 @@ try {
     }
 
     if ($RemoveFiles) {
-        $settings = Join-Path $root 'qwen.settings.json'
+        $settings = Join-Path $root 'qwen.config.json'
         if (-not (Test-Path -LiteralPath $settings)) {
-            throw "Refusing to delete $root because qwen.settings.json is not there."
+            throw "Refusing to delete $root because qwen.config.json is not there."
         }
         $windows = [System.IO.Path]::GetFullPath($env:SystemRoot)
         if ($root.Length -lt 4 -or $root.TrimEnd('\') -eq 'C:' -or $root.StartsWith($windows)) {

@@ -40,7 +40,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 qwen
 ```
 
-The first load took about 40 seconds on the tested PC. `qwen` starts the server if it is down, then opens Codex in the current folder with the `qwen-local` profile.
+The first load took about 40 seconds on the tested PC. `qwen` starts the server if it is down, then opens Codex in the current folder with the `qwen-local` profile. On the PC, Codex talks to a local proxy on port 8091, which forwards to llama-server on port 8090. The proxy is what makes goal mode and app tools work with this llama.cpp build.
+
+Settings for your GPU, RAM, ports, model, and Codex options are in `qwen.config.json` in the install folder. The installer detects the GPU, VRAM, system RAM, and driver, prints a suggestion, and lets you accept or change it. Only the RTX 3090 24 GB numbers were measured. Suggestions for 16 GB, 12 GB, and 8 GB are in [docs/tuning.md](docs/tuning.md) and are not tested. The power limit stays off unless you set one.
 
 More detail, including every file the installer writes: [docs/windows.md](docs/windows.md).
 

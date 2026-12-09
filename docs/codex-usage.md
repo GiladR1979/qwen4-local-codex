@@ -2,7 +2,13 @@
 
 `qwen` is `codex --profile qwen-local` after the server is up. Anything you would pass to `codex` can go after `qwen`.
 
-The profile sets the model to `qwen4-35b-a3b`, reasoning effort to `high`, the context window to the length you installed (131072 unless you changed it), and web search off. Apps and plugins are off in this profile only. Your main Codex config is unchanged except for the `qwen-local` provider.
+The profile sets the model to `qwen4-35b-a3b`, reasoning effort to `xhigh` (the current tested profile; `high` is still in the catalog), and the context window from `qwen.config.json`. Web search is off. Apps and plugins are on when `codexApps` is true. That is the tested profile now. The provider `base_url` is the proxy at `http://127.0.0.1:8091/v1`.
+
+The proxy fixes goal-mode items that llama-server rejects, flattens app and plugin tools, and turns Codex tool search into a normal function when `toolMode` is `search`. `triggers` is the older keyword mode. A chat in search mode started at about 3.5k tokens of tools on the tested PC, instead of the 200k-plus it would take to send every tool.
+
+Quit the Codex desktop app and reopen it after a config change. A terminal `qwen` session uses the new profile on the next start.
+
+A Mac or iPhone client that connects to port 8090 does not go through this proxy.
 
 ## Effort
 

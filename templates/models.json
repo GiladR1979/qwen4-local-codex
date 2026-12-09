@@ -3,7 +3,7 @@
     {
       "slug": "qwen4-35b-a3b",
       "display_name": "Qwen4 35B-A3B (local)",
-      "description": "llama.cpp llama-server",
+      "description": "llama.cpp on the Windows PC, port 8090",
       "default_reasoning_level": "high",
       "supported_reasoning_levels": [
         {
@@ -33,7 +33,7 @@
         "mode": "tokens"
       },
       "include_apps_usage_instructions": false,
-      "supports_search_tool": false,
+      "supports_search_tool": true,
       "use_responses_lite": false,
       "support_verbosity": false,
       "base_instructions": "You are a coding assistant working in the current project. Read relevant files before editing. Apply the requested change with the available tools, respect project instructions and approvals, and run the relevant tests. Split large edits into small, complete tool calls. If a tool rejects incomplete arguments, retry in smaller pieces. Report what you verified."

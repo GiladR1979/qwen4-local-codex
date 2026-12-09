@@ -6,9 +6,10 @@ function Get-QwenConfig {
         [Parameter(Mandatory = $true)]
         [string]$InstallDir
     )
-    $path = Join-Path $InstallDir 'qwen.settings.json'
+    $path = Join-Path $InstallDir 'qwen.config.json'
     if (-not (Test-Path -LiteralPath $path)) {
-        return $null
+        $legacy = Join-Path $InstallDir 'qwen.settings.json'
+        if (Test-Path -LiteralPath $legacy) { $path = $legacy } else { return $null }
     }
     $utf8 = New-Object System.Text.UTF8Encoding $false
     $raw = [System.IO.File]::ReadAllText($path, $utf8)
@@ -33,6 +34,24 @@ function Get-QwenSetting {
         return $Default
     }
     return $prop.Value
+}
+
+function Get-QwenSettingPath {
+    param(
+        $Settings,
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        $Default
+    )
+    $current = $Settings
+    foreach ($part in $Path.Split('.')) {
+        if ($null -eq $current) { return $Default }
+        $prop = $current.PSObject.Properties[$part]
+        if ($null -eq $prop -or $null -eq $prop.Value) { return $Default }
+        $current = $prop.Value
+    }
+    if ("$current" -eq '') { return $Default }
+    return $current
 }
 
 function Get-QwenLlamaProcess {

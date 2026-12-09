@@ -10,6 +10,6 @@ Read these in order the first time. Each page is one job.
 6. [iPhone web chat](iphone-web-chat.md) — the llama-server page on the Home Screen, and its separate storage.
 7. [Continuing chats](continuing-chats.md) — the same thread in the CLI, the desktop app, and the Codex iPhone app.
 8. [Codex usage](codex-usage.md) — effort, approvals, and resume.
-9. [Tuning](tuning.md) — context length, CPU offload, and the power cap.
+9. [Tuning](tuning.md) — `qwen.config.json`, VRAM examples, context, RAM cap, and the power limit.
 10. [Compact a thread](compact-thread.md) — rescue a chat that overflowed the context.
 11. [Troubleshooting](troubleshooting.md) — the problems hit while building the tested setup.

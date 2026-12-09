@@ -73,7 +73,11 @@ On the Mac, open a new terminal:
 ssh pc
 ```
 
-You should get Windows PowerShell, because the installer set OpenSSH's DefaultShell. Then:
+You should get Windows PowerShell, because the installer set OpenSSH's DefaultShell.
+
+`qwen` on the Mac calls llama-server on port 8090. It does not use the Windows proxy on port 8091. Goal mode can still fail with "Cannot determine type of 'item'", and app tools are not rewritten. SSH to the PC and run `qwen` there if you need the proxy. The proxy is bound to 127.0.0.1 on purpose.
+
+Then:
 
 ```powershell
 tm

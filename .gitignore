@@ -1,0 +1,5 @@
+.DS_Store
+*.log
+api-key.txt
+qwen.settings.json
+qwen.install-state.json

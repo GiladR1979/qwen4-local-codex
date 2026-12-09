@@ -1,0 +1,32 @@
+# Codex CLI profile for the local Qwen server.
+# Launch with: codex --profile qwen-local
+# The qwen command does that for you.
+#
+# This file does not set env_key. Both the CLI and the Codex desktop app use
+# the auth command below. Codex refuses a provider that sets env_key and an
+# auth command together. Do not add env_key to this file or to config.toml.
+
+review_model = "qwen4-35b-a3b"
+model_catalog_json = "__CATALOG_JSON__"
+model = "qwen4-35b-a3b"
+model_provider = "qwen-local"
+model_reasoning_effort = "high"
+model_context_window = __CONTEXT__
+model_auto_compact_token_limit = __COMPACT__
+web_search = "disabled"
+
+[model_providers.qwen-local]
+name = "qwen-local"
+base_url = "__BASE_URL__"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+stream_idle_timeout_ms = 900000
+
+[model_providers.qwen-local.auth]
+command = "powershell.exe"
+args = ["-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write([Environment]::GetEnvironmentVariable('QWEN_API_KEY','User'))"]
+
+[features]
+apps = false
+plugins = false

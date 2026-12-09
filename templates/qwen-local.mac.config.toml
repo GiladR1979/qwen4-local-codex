@@ -1,0 +1,28 @@
+# Mac Codex CLI profile for a Qwen server running on another computer.
+# The zsh qwen function sets QWEN_API_KEY for that one command and replaces base_url.
+# Use the qwen command. A bare `codex --profile qwen-local` would call this Mac, not the PC.
+#
+# This file uses env_key only. It does not set an auth command.
+# Do not copy this file onto the Windows PC. The PC uses an auth command and must not also set env_key.
+
+review_model = "qwen4-35b-a3b"
+model_catalog_json = "__CATALOG_JSON__"
+model = "qwen4-35b-a3b"
+model_provider = "qwen-local"
+model_reasoning_effort = "high"
+model_context_window = __CONTEXT__
+model_auto_compact_token_limit = __COMPACT__
+web_search = "disabled"
+
+[model_providers.qwen-local]
+name = "qwen-local"
+base_url = "__BASE_URL__"
+wire_api = "responses"
+env_key = "QWEN_API_KEY"
+requires_openai_auth = false
+supports_websockets = false
+stream_idle_timeout_ms = 900000
+
+[features]
+apps = false
+plugins = false

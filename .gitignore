@@ -3,3 +3,5 @@
 api-key.txt
 qwen.settings.json
 qwen.install-state.json
+__pycache__/
+*.pyc

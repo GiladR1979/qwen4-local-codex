@@ -884,7 +884,7 @@ function Install-OpenSshForTailscale {
             throw "SSH public key file not found: $PublicKeyPath"
         }
         $line = ''
-        foreach ($raw in @(Read-Utf8File -Path $PublicKeyPath -split "`n")) {
+        foreach ($raw in @((Read-Utf8File -Path $PublicKeyPath) -split "`n")) {
             $trim = $raw.Trim()
             if ($trim.Length -eq 0 -or $trim.StartsWith('#')) { continue }
             $line = $trim

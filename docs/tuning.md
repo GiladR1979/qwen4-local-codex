@@ -1,112 +1,92 @@
-# Tuning
+# Adjust the server settings
 
-All numbers below were measured on one Windows 11 PC with an RTX 3090 24 GB and 32 GB of RAM, llama.cpp `b13098`, the CUDA 12.4 build, and Unsloth `UD-IQ4_XS`. They are not a promise for another card.
+The recorded tests used Windows 11, an RTX 3090 with 24 GB of GPU memory, and 32 GB of system RAM. The model was `UD-IQ4_XS` with llama.cpp `b13098` and CUDA 12.4.
 
-The server flags live in `scripts/start-qwen.ps1`. The installer copies that file into the install folder. Re-running `install.ps1` is the way to change context and CPU offload without the Codex profile, the catalog, and the server drifting apart.
+## Select initial values
 
-## What "all on the GPU" includes
+| GPU memory | Context length in tokens | MoE layers on the CPU | Test status |
+| --- | ---: | ---: | --- |
+| 24 GB | 131072 | 0 | Measured on one RTX 3090 |
+| 16 GB | 65536 | 24 | Estimate |
+| 12 GB | 65536 | 41 | Estimate |
+| 8 GB | 32768 | 41 | Estimate |
 
-The tested command still keeps `per_layer_token_embd` on the CPU:
+The smaller configurations can still exceed the available memory. CPU offload also requires system RAM. The installer detects the hardware and shows suggested settings before it downloads the model.
 
-```text
--ot per_layer_token_embd=CPU
-```
+## Change the context length
 
-On the current Hugging Face copy of this quant, that tensor is the second shard, about 11.5 GB. It is the engram table. The first shard is the one `-m` points at. llama.cpp loads the rest from the same folder. KV cache is `q8_0`. Flash attention is on. The loader is `mmap` plus lazy mode. MTP speculative decoding is on (`--spec-type draft-mtp`, `--spec-draft-n-max 2`). The tested notes recorded MTP draft acceptance of about 0.65. They did not publish a with-versus-without speed for MTP, so this page does not invent one.
+1. Close active Qwen sessions.
+2. In PowerShell, run `qwen-stop`.
+3. Open Windows PowerShell as an administrator.
+4. Go to the source folder that contains `install.ps1`.
+5. Run the installer with the required context length. This example uses 65,536 tokens.
 
-Leave the engram line in place. Removing it was not tested. The 24 GB card fit the model with that line.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1 -ContextSize 65536
+   ```
 
-## Benchmarks at 131k context
+6. Select the same installation and model folders as before.
+7. Check the suggested settings before you accept them.
+8. Complete the [installation check](windows.md#check-the-installation).
+9. If you use the Mac CLI, run the Mac installer again with the same `--context` value.
 
-| Setup | Output tok/s | Prompt tok/s | VRAM freed |
-| --- | --- | --- | --- |
-| All on GPU | 121.8 | ~3,400 | - |
-| `--n-cpu-moe 8` | 70.9 | ~710 | 3.3 GB |
-| `--n-cpu-moe 16` | 50.3 | ~410 | 6.6 GB |
-| `--n-cpu-moe 24` | 38.3 | ~270 | 9.9 GB |
-| all 41 layers on CPU | 24.7 | ~143 | 17.1 GB |
-| 64k context, all on GPU | 125.5 | ~3,400 | 1.4 GB |
+The installer updates the server settings, the CLI profile, and both copies of the model catalog. The measured auto-compact limit was 110,000 tokens with a context length of 131,072. Other limits are estimates.
 
-Prompt speeds were written as approximate in the tested notes.
+## Change CPU offload or the RAM limit
 
-## One settings file
+1. Close active Qwen sessions.
+2. Run `qwen-stop`.
+3. Open `C:\Qwen\qwen.config.json` in a text editor. Use your installation folder if it differs.
+4. Set the required value in the table below.
+5. Save the file.
+6. Run `qwen-start`.
+7. Check the [server status](windows.md#check-the-installation).
 
-The installer writes `qwen.config.json` in the install folder. `start-qwen.ps1`, `qwen-codex.ps1`, `start-catalog.ps1`, and the proxy read it. For server settings such as CPU offload, sampling, and the RAM cap, edit the JSON and run `qwen-stop` followed by `qwen-start`. For context or port changes, stop the server and rerun the installer with the desired values so it regenerates the Codex profile and catalogs as well. The proxy re-reads `toolMode` when the file changes. A new listen port needs the proxy process restarted. Quit the Codex desktop app and open it again after a provider or tool-mode change. The app reads its config at startup.
+| Setting | Function |
+| --- | --- |
+| `cpuMoe` | Number of MoE layers to place on the CPU. Measured settings include 0, 8, 16, and 24. |
+| `gpuLayers` | Number of layers for the GPU. The tested setting is 99. |
+| `maxRamGB` | Maximum physical working set for the hidden server process, in GB. Use 0 to disable this limit. |
+| `thinking` | Selects the thinking sampler when true. |
+| `mtp` | Enables MTP speculative decoding when true. |
 
-Command-line parameters on `start-qwen.ps1` override the file for that run. Installer parameters override the suggestion when you pass them.
+On the test PC, an 8 GB working-set limit reduced the working set from approximately 20 GB. Generation speed decreased from approximately 122 to 110 tokens per second. This setting limits resident RAM.
 
-`0` for `maxRamGB` or `gpuPowerLimitWatts` means off. The power limit is off unless you set one. The installer checks the number against `nvidia-smi -q -d POWER` before it creates the task.
+## Model placement and performance
 
-## Example configs by VRAM
+Keep `-ot per_layer_token_embd=CPU` for the tested model. The second shard contains the engram tensor (approximately 11.5 GB). Even with zero MoE layers on the CPU, this tensor uses system memory.
 
-Only the 24 GB row was measured, on one RTX 3090. The other rows use the VRAM that row freed on that 3090. They were not run on a 16 GB, 12 GB, or 8 GB card. They can still fail to load.
+| Setup | Output tokens/s | Prompt tokens/s | GPU memory released |
+| --- | ---: | ---: | ---: |
+| Zero MoE layers on CPU | 121.8 | ~3,400 | Baseline |
+| 8 MoE layers on CPU | 70.9 | ~710 | 3.3 GB |
+| 16 MoE layers on CPU | 50.3 | ~410 | 6.6 GB |
+| 24 MoE layers on CPU | 38.3 | ~270 | 9.9 GB |
+| All 41 layers on CPU | 24.7 | ~143 | 17.1 GB |
+| 65536 context, zero MoE layers on CPU | 125.5 | ~3,400 | 1.4 GB |
 
-| VRAM | Context | `--n-cpu-moe` | What this is based on |
-| --- | --- | --- | --- |
-| 24 GB | 131072 | 0 | Measured. About 121.8 tok/s, engram on CPU, q8 KV cache. |
-| 16 GB | 65536 | 24 | UNTESTED. 24 MoE layers freed about 9.9 GB at 131k. 64k context freed about 1.4 GB in a separate test. |
-| 12 GB | 65536 | 41 | UNTESTED. All 41 MoE layers on the CPU freed about 17.1 GB at 131k (about 24.7 tok/s on the 3090). |
-| 8 GB | 32768 | 41 | UNTESTED. Same offload as the 12 GB row, with a shorter context that was not measured. It may still not fit. |
+The first five rows use a context length of 131072. The last CPU measurement records all 41 layers. The test record does not give the exact command for that row.
 
-`-ngl` stays 99 in these rows. Moving whole layers with `-ngl` was not given its own benchmark. `--n-cpu-moe` is the offload that was measured. KV cache `q8_0` is the tested type. `q4_0` or `f16` are accepted by the config and were not measured.
+The tested server uses flash attention, a `q8_0` KV cache, memory mapping, and lazy loading. MTP uses two draft tokens. The recorded draft acceptance was approximately 0.65.
 
-On a 32 GB PC the measured RAM cap is 8 GB (working set about 20 GB down to 8 GB, generation about 122 tok/s down to about 110). The installer suggests a quarter of system RAM, at most 8 GB, and 0 when RAM is under 16 GB. Anything other than 8 GB on that 32 GB PC is untested. The cap is physical RAM only. It does not limit commit. There is no commit cap, because refusing CUDA allocations or the mapped model file can stop the server.
+## Set a GPU power limit
 
-## Context: 131072 or 65536
+1. Check the supported power range with `nvidia-smi -q -d POWER`.
+2. Run the Windows installer with `-GpuPowerLimitWatts` and a value in that range.
+3. After installation, check the power limit with the same NVIDIA command.
 
-131072 is the default. It is what the Codex profile used. 65536 is a bit faster and freed about 1.4 GB on that GPU.
+The installer can create a startup task named `Qwen GPU power limit`. On the test RTX 3090, 200 W gave approximately 99 output tokens per second. The supported range on that card was 100 to 350 W.
 
-`install.ps1` asks for the length and writes it to:
+## Test a setting for one run
 
-- `qwen.config.json` (`contextSize`), which `start-qwen.ps1` passes as `-c`
-- the CLI profile `model_context_window` and `model_auto_compact_token_limit`
-- `codex\qwen4-model.json` and `catalog\models.json` (`context_window`, `max_context_window`, `auto_compact_token_limit`)
+1. Stop the server with `qwen-stop`.
+2. Start the server in the foreground with the test settings.
 
-At 131072 the compact limit is 110000. That pair was tested. For any other length the installer uses the same gap (21072 tokens). That formula was not measured on its own. A mismatch here is how a chat overflows the server while Codex still thinks there is room.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File C:\Qwen\start-qwen.ps1 -Foreground -Ctx 65536 -CpuMoe 0
+   ```
 
-64k means `-c 65536`.
+3. Read the server output in the PowerShell window.
+4. Press **Ctrl+C** to stop the test server.
 
-After a change, stop and start the server. A server that is already running keeps the old length until you do.
-
-```powershell
-qwen-stop
-qwen-start
-```
-
-## CPU offload
-
-`--n-cpu-moe N` moves N MoE layers to system RAM. `0` was the fast setup. One run, without editing settings:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File C:\Qwen\start-qwen.ps1 -CpuMoe 8
-```
-
-Stop the server first if it is already up. To make the logon task use the new value, edit `cpuMoe` in `qwen.config.json` and restart.
-
-The "all 41 layers" row is the tested result for putting every MoE layer on the CPU. The notes name 41 layers and the script's flag is `--n-cpu-moe`. They do not spell the integer on that one row. Passing `41` is the reading that matches the sentence. It was not re-checked while writing this repo.
-
-CPU offload needs system RAM. The tested PC had 32 GB. The engram file is memory-mapped on top of that.
-
-## Power cap
-
-The installer does not change the power limit unless you set one. It reads the card's minimum and maximum from `nvidia-smi -q -d POWER` and refuses a number outside that range.
-
-On the tested 3090 the stock limit is 350 W and the minimum is 100 W. `nvidia-smi -pl 200` dropped live generation from about 121 tok/s to about 99. The scheduled task on that PC was later 150 W and is now 250 W. 150 W and 250 W were not given their own tok/s numbers.
-
-The installer creates `Qwen GPU power limit` when you set a wattage. A reference export of the tested task, named `GPU power limit` at 250 W, is in `templates/scheduled-tasks/GPU-power-limit.xml`.
-
-GDDR6X on that card still heats up at a low core power, and the fans still spin. A quiet core temperature does not mean the memory is cool.
-
-Other cards have other minimums and maximums. If `nvidia-smi -pl` rejects the number, no startup task is created.
-
-## Sampling
-
-Thinking mode (the default) uses temperature 1.0, top-p 0.95, top-k 20, min-p 0. Non-thinking mode is `start-qwen.ps1 -NoThink`: `--reasoning off`, temperature 0.7, top-p 0.8, top-k 20, min-p 0, presence penalty 1.5. Those are the tested flags. The Codex profile does not switch them. They are server-side.
-
-## One-shot server, for a test
-
-```powershell
-powershell -ExecutionPolicy Bypass -File C:\Qwen\start-qwen.ps1 -Foreground -Ctx 65536 -CpuMoe 0
-```
-
-`-Foreground` keeps the log in the window. Ctrl+C stops it.
+Foreground mode does not apply the working-set limit. The default thinking sampler uses temperature 1.0, top-p 0.95, top-k 20, and min-p 0. Add `-NoThink` for temperature 0.7, top-p 0.8, top-k 20, min-p 0, and presence penalty 1.5.

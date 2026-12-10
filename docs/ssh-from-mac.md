@@ -1,99 +1,84 @@
-# SSH from the Mac
+# Set up the Mac
 
-This is how the tested Mac opened a PowerShell on the PC. Do the Tailscale page first. Remote access in the Windows installer must already have been set to yes, so OpenSSH is running and the firewall allows it only from Tailscale.
+Complete the [Tailscale connection check](tailscale.md) first. Select the connection that you need.
 
-## 1. Find the Windows account name
+| Connection | Location of Codex and the project files | Command on the Mac |
+| --- | --- | --- |
+| Mac CLI | Mac. The CLI sends model requests to the PC. | `qwen` |
+| SSH | PC. The PC runs Codex through the local proxy. | `ssh pc` |
 
-On the PC, in PowerShell:
+## Prepare the Mac client
 
-```powershell
-whoami
-```
+1. On the PC, run `whoami` in PowerShell.
+2. Record the account name after the backslash.
+3. On the Mac, open Terminal.
+4. Go to the extracted source folder that contains `mac/install.sh`.
+5. Run `bash mac/install.sh` as your usual Mac user. For the Mac CLI alone, run `bash mac/install.sh --skip-ssh`.
+6. Enter the PC Tailscale name or IPv4 address at the host prompt.
+7. If the installer requests the Windows account name, enter the name from step 2.
+8. Enter the API key from the PC installation folder. The Mac stores the key in Keychain.
+9. If you need SSH and have no SSH key, follow the prompt to create a key.
+10. Open a new Terminal window.
 
-You get something like `COMPUTERNAME\YourName`. The SSH user is the part after the backslash. A Microsoft account email is not always that name. Use the `whoami` result.
+If the PC uses a different port or context length, supply matching values with `--port` and `--context`. For all options, run `bash mac/install.sh --help`.
 
-## 2. Run the Mac installer
+## Test the Mac CLI
 
-On the Mac, from this repo:
+1. In Terminal, go to a project folder on the Mac.
+2. Run `qwen`.
+3. Enter a short request.
+4. Check that Codex gives a response.
+5. Enter `/exit`.
 
-```bash
-chmod +x mac/install.sh
-./mac/install.sh
-```
+## Add the Mac public key for SSH
 
-It asks for:
+This procedure uses a Windows administrator account. The private key stays on the Mac.
 
-- the PC's Tailscale name
-- the Windows account name from step 1
-- the API key (paste it, or pass `--key-file` with a copy of `api-key.txt`)
+1. In Terminal on the Mac, run `cat ~/.ssh/id_ed25519.pub`.
+2. Copy the complete public key line, including `ssh-ed25519`.
+3. On the PC, open Windows PowerShell as an administrator.
+4. Set the key file path.
 
-It stores the key in the macOS Keychain under the service name `qwen-local`. It writes `~/.codex/qwen-local.config.toml` and a `qwen` function in `~/.zshrc`. It adds a `Host pc` block to `~/.ssh/config`.
+   ```powershell
+   $keyFile = 'C:\ProgramData\ssh\administrators_authorized_keys'
+   ```
 
-If you do not have `~/.ssh/id_ed25519` yet, say yes when it offers to create one. Then it prints the public key.
+5. Run the following command. At the prompt, paste the public key as one line.
 
-To run it without prompts:
+   ```powershell
+   Add-Content -LiteralPath $keyFile -Value (Read-Host 'Public key')
+   ```
 
-```bash
-./mac/install.sh \
-  --host YOUR-PC-NAME \
-  --windows-user YOUR-WINDOWS-USER \
-  --key-file /path/to/api-key.txt
-```
+6. Set the key file permissions.
 
-## 3. Put the Mac public key on the PC
+   ```powershell
+   icacls $keyFile /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F"
+   ```
 
-Windows ignores `C:\Users\...\.ssh\authorized_keys` for administrator accounts. The key has to go in:
+7. Run `icacls $keyFile`. Check that only Administrators and SYSTEM have access.
 
-```text
-C:\ProgramData\ssh\administrators_authorized_keys
-```
+## Test SSH
 
-On the PC, open **Administrator** PowerShell. One public key is one line. Append it, then set the ACL again. Editing this file needs the elevated window. If you save it from a normal Notepad window, Windows either refuses or writes a copy with the wrong permissions, and SSH ignores the file.
+1. On the PC, get the fingerprint of the server key.
 
-```powershell
-Add-Content -LiteralPath C:\ProgramData\ssh\administrators_authorized_keys -Value 'ssh-ed25519 AAAA... comment'
-icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F"
-```
+   ```powershell
+   ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub
+   ```
 
-The tested command on an English Windows was:
+2. On the Mac, run `ssh pc`.
+3. At the first connection, check the displayed server fingerprint against the PC fingerprint for the same key type.
+4. If the fingerprints agree, accept the server key.
+5. At the remote prompt, run `whoami`. Check that it shows your Windows account.
+6. To keep the session when SSH disconnects, run `tm`.
+7. At the PowerShell prompt inside that session, run `qwen`.
 
-```text
-icacls administrators_authorized_keys /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"
-```
+An SSH session for a Windows administrator has administrator privileges. For detach and reconnect instructions, see [Use psmux](psmux.md).
 
-The SID form above is the same permission, and it works when Windows is not in English. Only Administrators and SYSTEM may have entries. If your user is listed by name as well, SSH still rejects the file. Run the `icacls` command again so inheritance is removed and only those two remain.
+## Remove the Mac client
 
-You do not need to restart the PC. Try the connection again.
-
-## 4. Connect
-
-On the Mac, open a new terminal:
-
-```bash
-ssh pc
-```
-
-You should get Windows PowerShell, because the installer set OpenSSH's DefaultShell.
-
-`qwen` on the Mac calls llama-server on port 8090. It does not use the Windows proxy on port 8091. Goal mode can still fail with "Cannot determine type of 'item'", and app tools are not rewritten. SSH to the PC and run `qwen` there if you need the proxy. The proxy is bound to 127.0.0.1 on purpose.
-
-Then:
-
-```powershell
-tm
-qwen
-```
-
-`tm` is the persistent session from the [psmux](psmux.md) page. `qwen` starts Codex against the local server.
-
-Password login was not how the tested PC worked. If the Windows account is a Microsoft account with passwordless sign-in, SSH will not accept a password. Use the key.
-
-An administrator SSH session is elevated. That is how Windows OpenSSH treats admin accounts. Use it for this Codex workflow, not as a general admin shell for unrelated work.
-
-## 5. Remove the Mac setup later
-
-```bash
-./mac/uninstall.sh
-```
-
-That removes the managed `qwen` function and `Host pc` block, and can delete the Keychain item. It does not remove the Codex CLI.
+1. In Terminal, go to the source folder.
+2. Run `bash mac/uninstall.sh`.
+3. Read the list of files to remove.
+4. Confirm the removal.
+5. Select whether to remove the Keychain item.
+6. Open a new Terminal window.

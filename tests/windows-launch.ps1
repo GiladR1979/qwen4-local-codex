@@ -1,7 +1,7 @@
 # Run with Windows PowerShell 5.1. Exercise the hidden launcher with a tiny
 # argument recorder in place of llama-server; no driver or weights required.
 $ErrorActionPreference = 'Stop'
-$install = Join-Path $env:TEMP ('Qwen launch test ' + [guid]::NewGuid())
+$install = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('Qwen launch test ' + [guid]::NewGuid())
 try {
     $llama = New-Item -ItemType Directory -Path (Join-Path $install 'llama.cpp') -Force
     $exe = Join-Path $llama.FullName 'llama-server.exe'
@@ -29,7 +29,7 @@ class Program {
     $deadline = (Get-Date).AddSeconds(10)
     do {
         Start-Sleep -Milliseconds 100
-        $received = @(Get-Content -LiteralPath $log)
+        [string[]]$received = @(Get-Content -LiteralPath $log)
     } until ($received -contains '--presence-penalty' -or (Get-Date) -ge $deadline)
     foreach ($entry in @{
         '-m' = $model

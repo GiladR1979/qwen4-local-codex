@@ -143,11 +143,12 @@ if (-not (Test-Path -LiteralPath $keyFile)) {
     throw "API key file not found: $keyFile. Run install.ps1. It generates the key."
 }
 
-$modelDir = Split-Path -Parent $model
-$shardCount = @(Get-ChildItem -LiteralPath $modelDir -Filter '*.gguf' -ErrorAction SilentlyContinue).Count
-if ($shardCount -lt 2) {
-    Write-Host "Warning: expected two GGUF files next to the first shard. Found $shardCount in $modelDir."
-    Write-Host 'llama.cpp loads the rest of a split model from that folder. The second file is the engram.'
+# llama.cpp discovers the remaining shards beside the first file.
+if ((Split-Path -Leaf $model) -match '^(.*)-00001-of-(\d{5})\.gguf$') {
+    $lastShard = '{0}-{1}-of-{1}.gguf' -f $Matches[1], $Matches[2]
+    if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $model) $lastShard))) {
+        throw "Missing model shard: $lastShard. Run install.ps1 to finish the download."
+    }
 }
 
 $running = @(Get-QwenLlamaProcess -ServerPath $server)

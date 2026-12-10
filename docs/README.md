@@ -1,15 +1,17 @@
-# Docs
+# Procedures
 
-Read these in order the first time. Each page is one job.
+Start with the Windows installation. Then select the procedure for your device.
 
-1. [Windows install](windows.md) — what the installer changes, how to run it again, how to uninstall.
-2. [Tailscale](tailscale.md) — the private network between the PC, the Mac, and the iPhone.
-3. [SSH from the Mac](ssh-from-mac.md) — keys, `Host pc`, and a PowerShell prompt on the PC.
-4. [iPhone with Termius](iphone-termius.md) — an SSH key on the phone, and where Windows expects it.
-5. [psmux](psmux.md) — why the phone needs a session that stays up when iOS drops SSH.
-6. [iPhone web chat](iphone-web-chat.md) — the llama-server page on the Home Screen, and its separate storage.
-7. [Continuing chats](continuing-chats.md) — the same thread in the CLI, the desktop app, and the Codex iPhone app.
-8. [Codex usage](codex-usage.md) — effort, approvals, and resume.
-9. [Tuning](tuning.md) — `qwen.config.json`, VRAM examples, context, RAM cap, and the power limit.
-10. [Compact a thread](compact-thread.md) — rescue a chat that overflowed the context.
-11. [Troubleshooting](troubleshooting.md) — the problems hit while building the tested setup.
+| Task | Procedure |
+| --- | --- |
+| Install or remove the server | [Install Qwen on Windows](windows.md) |
+| Start a session or change the reasoning effort | [Use Codex](codex-usage.md) |
+| Connect the PC and a remote device | [Set up Tailscale](tailscale.md) |
+| Connect from a Mac | [Set up the Mac](ssh-from-mac.md) |
+| Open the PC terminal on an iPhone | [Connect with Termius](iphone-termius.md) |
+| Keep a terminal session after SSH disconnects | [Use psmux](psmux.md) |
+| Open a web chat on an iPhone | [Use Safari](iphone-web-chat.md) |
+| Open a PC thread on another Codex client | [Continue a thread](continuing-chats.md) |
+| Adjust context length or memory use | [Adjust server settings](tuning.md) |
+| Shorten a thread that exceeds the context limit | [Compact a thread](compact-thread.md) |
+| Find the cause of a fault | [Troubleshooting](troubleshooting.md) |

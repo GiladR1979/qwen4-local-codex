@@ -1,31 +1,21 @@
-# Compact a thread that overflowed
+# Compact a thread that exceeds the context limit
 
-`tools/compact-thread.py` asks Codex to compact one thread. The tested run took a thread from about 131k tokens down to about 9k tokens in 27 seconds.
+Use this procedure on the PC that stores the thread. The helper asks Codex to replace older thread content with a summary.
 
-Close the Codex desktop app first. A thread has one writer. If the app or a CLI still has it open, compact fails.
+1. Record the thread ID from the overflow message. You can also use `qwen resume` in the project folder to find the thread.
+2. Exit any CLI session that has the thread open.
+3. Close the Codex desktop app on the PC.
+4. Open PowerShell on the PC.
+5. Run the helper. Replace `THREAD_ID` with the ID from step 1.
 
-## Find the thread id
+   ```powershell
+   py -3 C:\Qwen\tools\compact-thread.py THREAD_ID
+   ```
 
-Use the id in the error that said the thread was too long. `codex resume` in that project also lists threads. The tested notes said to pass the thread id and did not spell out a menu path, so if the app's screen looks different, take the id from the overflow error.
+   If the Python launcher is unavailable, use `python` in place of `py -3`. For a different Codex data folder, add `--codex-home "PATH"`.
 
-## Run it on the PC
+6. Wait for **Compact finished**. The default timeout is 10 minutes.
+7. Open Codex.
+8. Resume the thread.
 
-The threads from `qwen` on the PC live on the PC. Run the script there, with the app closed.
-
-```powershell
-py -3 C:\Qwen\tools\compact-thread.py THREAD_ID
-```
-
-From a clone of this repo, the same file is `tools\compact-thread.py`. The installer copies it into the install folder.
-
-If Codex's files are not in the default `%USERPROFILE%\.codex`:
-
-```powershell
-py -3 C:\Qwen\tools\compact-thread.py THREAD_ID --codex-home C:\path\to\codex-home
-```
-
-The script waits up to 10 minutes, which is the deadline in the tested helper. You should see JSON lines, then `thread/compacted` or `turn/completed`. Then open Codex and continue the thread.
-
-The script talks to `codex app-server`. The thread id is sent as JSON. It is not placed on a shell command line. On Windows the process is started as `cmd.exe /c codex app-server` so a `codex.cmd` shim can be found. That command text is fixed.
-
-This was tested on the PC. Running it on the Mac against Mac-local threads was not part of the tested notes.
+The recorded test reduced a thread from approximately 131,000 tokens to 9,000 tokens in 27 seconds. The time and final size depend on the thread.

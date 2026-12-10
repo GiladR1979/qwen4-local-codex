@@ -1,60 +1,48 @@
-# Codex usage
+# Use Codex on the PC
 
-`qwen` is `codex --profile qwen-local` after the server is up. Anything you would pass to `codex` can go after `qwen`.
+Complete the [Windows installation](windows.md) first. The Windows CLI connects to the local proxy. The proxy gives Codex the model catalog and converts tool requests for the model server.
 
-The profile sets the model to `qwen4-35b-a3b`, reasoning effort to `xhigh` (the current tested profile; `high` is still in the catalog), and the context window from `qwen.config.json`. Web search is off. Apps and plugins are on when `codexApps` is true. That is the tested profile now. The provider `base_url` is the proxy at `http://127.0.0.1:8091/v1`.
+## Start a session
 
-The proxy fixes goal-mode items that llama-server rejects, flattens app and plugin tools, and turns Codex tool search into a normal function when `toolMode` is `search`. `triggers` is the older keyword mode. A chat in search mode started at about 3.5k tokens of tools on the tested PC, instead of the 200k-plus it would take to send every tool.
+1. Open Windows PowerShell.
+2. Go to your project folder.
+3. Run `qwen`.
+4. Wait for the Codex prompt.
+5. Enter your request.
+6. When the response is complete, enter `/exit` to close the session.
 
-Quit the Codex desktop app and reopen it after a config change. A terminal `qwen` session uses the new profile on the next start.
+To stop the model server after the session, run `qwen-stop`. The next `qwen` command starts the server again.
 
-A Mac or iPhone client that connects to port 8090 does not go through this proxy.
+## Continue the last session
 
-## Effort
+1. Close the thread in the desktop app if it is open there.
+2. In PowerShell, go to the same project folder.
+3. Run `qwen resume --last`.
+4. Check that Codex shows the previous messages.
 
-In the CLI, `/model` changes reasoning effort. The catalog offers:
+## Set the reasoning effort
 
-| Effort | Meaning in the catalog |
-| --- | --- |
-| `low` | Fast, minimal thinking |
-| `high` | Default thinking. This is the profile default. |
-| `xhigh` | Deep thinking |
+1. In a Codex session, enter `/model`.
+2. Select the required effort.
 
-To start a session at the highest level:
+   | Value | Function |
+   | --- | --- |
+   | `low` | Use less reasoning. |
+   | `high` | Use the default Mac profile setting. |
+   | `xhigh` | Use the highest reasoning effort. The Windows profile uses this setting by default. |
 
-```powershell
-qwen -c model_reasoning_effort=xhigh
-```
+To set the effort at startup, run `qwen -c model_reasoning_effort=high` in the project folder.
 
-On the Mac the same flag works:
+## Set approvals
 
-```bash
-qwen -c model_reasoning_effort=xhigh
-```
+1. In a Codex session, enter `/approvals`.
+2. Read the permissions for each option.
+3. Select the permissions for this project.
 
-## Approvals
+The launcher passes CLI options to Codex. For available options, run `codex --help`. The option `--sandbox danger-full-access` gives the session access outside the project folder.
 
-`/approvals` changes what the agent is allowed to do without asking. The tested launches also used Codex's own switches, passed straight through:
+## Provider settings
 
-```powershell
-qwen --full-auto
-qwen --sandbox danger-full-access
-```
+The Windows profile uses `qwen4-35b-a3b`. The default proxy address is `http://127.0.0.1:8091/v1`. Web search is off. The provider allows 15 minutes between stream events during long responses.
 
-`--sandbox danger-full-access` is Codex's switch for a session that is not sandboxed. Use it only in a folder you trust.
-
-## Resume
-
-```powershell
-qwen resume --last
-```
-
-That reopens the last thread in this folder. If the desktop app still has the thread open, exit it first. See [continuing chats](continuing-chats.md).
-
-## When changing effort fails
-
-The tested failure was `config_write_error_code` while changing effort. The cause was an `[mcp_servers.some-name]` entry with no `command` and no `url`. Every MCP server block needs a transport. This installer does not add MCP servers. If you see that error, open `%USERPROFILE%\.codex\config.toml` and `%USERPROFILE%\.codex\qwen-local.config.toml` and fix or remove the empty MCP block.
-
-## Long thinking
-
-The provider sets `stream_idle_timeout_ms` to `900000` (15 minutes) so a long thinking turn is not dropped for being quiet. That value is from the tested config.
+In `search` mode, the proxy converts tool search requests. In `triggers` mode, it selects tools by keyword. A Mac CLI session that connects directly to port 8090 uses the model server. For proxy features from the Mac, [connect to the PC with SSH](ssh-from-mac.md).

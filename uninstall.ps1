@@ -183,6 +183,7 @@ try {
     Write-Host '- Remove the Tailscale firewall rule for the Qwen port'
     Write-Host '- Remove the qwen functions from your PowerShell profiles'
     Write-Host '- Remove the managed provider block from Codex config.toml (a backup is made first)'
+    Write-Host '- Remove installed, unchanged Qwen coding roles and skill files and the managed AGENTS.md section'
     Write-Host '- Remove the QWEN_API_KEY user environment variable'
     if ($RemoveFiles) {
         Write-Host "- DELETE the folder $root, including the model" -ForegroundColor Red
@@ -305,6 +306,8 @@ try {
     }
 
     Write-Step 'Codex config and PowerShell profile'
+    . (Join-Path $PSScriptRoot 'scripts\Qwen.Workflow.ps1')
+    Remove-QwenWorkflow -InstallDir $root
     $codexHomes = @()
     if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) { $codexHomes += $env:CODEX_HOME }
     $codexHomes += (Join-Path $env:USERPROFILE '.codex')

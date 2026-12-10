@@ -30,7 +30,7 @@
     NonInteractive with -1 uses 0.
 
 .PARAMETER LlamaCppVersion
-    llama.cpp release tag. Default b13098, the tested build.
+    llama.cpp release tag. Default b13145, the tested build.
 
 .PARAMETER CudaVersion
     CUDA package to download. Default 12.4, the tested package.
@@ -60,8 +60,8 @@
     now (it was 200, then 150). Only 200 W has a measured speed (about 99 tok/s).
 
 .PARAMETER MaxRamGB
-    Hard working-set cap in GB. -1 uses the suggestion (a quarter of system RAM, at most 8,
-    and 0 when RAM is under 16 GB). 0 turns the cap off. 8 GB was measured on the 32 GB test PC.
+    Hard working-set cap in GB. -1 keeps the installed cap or uses the fresh-install suggestion
+    (a quarter of system RAM, at most 8, and 0 when RAM is under 16 GB). 0 turns the cap off.
     This is not a commit limit.
 
 .PARAMETER GpuLayers
@@ -151,7 +151,7 @@
     powershell -ExecutionPolicy Bypass -File .\install.ps1 -NonInteractive -InstallDir C:\Qwen -ContextSize 131072 -CpuMoe 0 -GpuPowerLimitWatts 0
 
 .NOTES
-    Tested upstream setup: Windows 11, RTX 3090 24 GB, 32 GB RAM, llama.cpp b13098
+    Tested upstream setup: Windows 11, RTX 3090 24 GB, 32 GB RAM, llama.cpp b13145
     CUDA 12.4, Unsloth UD-IQ4_XS, Codex CLI 0.175, Codex Store app 26.1201.x.
     Run this from an Administrator PowerShell. It does not use WSL.
 #>
@@ -166,7 +166,7 @@ param(
     [int]$CatalogPort = 8091,
     [int]$ContextSize = 0,
     [int]$CpuMoe = -1,
-    [string]$LlamaCppVersion = 'b13098',
+    [string]$LlamaCppVersion = 'b13145',
     [string]$CudaVersion = '12.4',
     [string]$LlamaCppRepo = 'ggml-org/llama.cpp',
     [string]$ModelRepo = 'unsloth/Qwen4-35B-A3B-GGUF',
@@ -368,11 +368,9 @@ function Expand-TemplateFile {
 
 function Get-AutoCompactLimit {
     param([Parameter(Mandatory = $true)][int]$Context)
-    if ($Context -eq 131072) { return 110000 }
-    $limit = $Context - 21072
-    if ($limit -lt 4096) { $limit = $Context - 1024 }
-    if ($limit -lt 1024) { $limit = 1024 }
-    return [int]$limit
+    if ($Context -eq 131072) { return 96000 }
+    if ($Context -eq 65536) { return 49000 }
+    return [int][math]::Floor($Context * 0.75)
 }
 
 function New-QwenApiKey {
@@ -1023,7 +1021,7 @@ function Invoke-Main {
     }
     Write-Host 'Qwen4 local Codex installer' -ForegroundColor Green
     Write-Host 'Tested setup behind this repo: Windows 11, RTX 3090 24 GB, 32 GB RAM,'
-    Write-Host 'llama.cpp b13098 CUDA 12.4, Unsloth UD-IQ4_XS, Codex CLI 0.175.'
+    Write-Host 'llama.cpp b13145 CUDA 12.4, Unsloth UD-IQ4_XS, Codex CLI 0.175.'
     Write-Host 'The installer asks where to put the files (default C:\Qwen), downloads the'
     Write-Host 'server and the model (about 32 GB), and wires Codex on this PC.'
     Write-Host 'It does not use WSL. It does not change your default Codex model.'
@@ -1042,6 +1040,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         'scripts\qwen-codex.ps1',
         'scripts\start-catalog.ps1',
         'scripts\Qwen.Common.ps1',
+        'scripts\Qwen.Workflow.ps1',
         'scripts\catalog-server.py',
         'templates\models.json',
         'templates\tool-config.json',
@@ -1131,8 +1130,10 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     New-Item -ItemType Directory -Path $chosenDir -Force | Out-Null
 
+    . (Join-Path $PSScriptRoot 'scripts\Qwen.Common.ps1')
+    $previous = Get-QwenConfig -InstallDir $chosenDir
     $plan = Get-VramSuggestion -Mib $maxMib
-    $suggestRam = Get-SuggestedRamCapGb -RamGb $ramGb
+    $suggestRam = Get-QwenSetting $previous 'maxRamGB' (Get-SuggestedRamCapGb -RamGb $ramGb)
     $suggestContext = $plan.Context
     $suggestMoe = $plan.CpuMoe
     if ($ContextSize -gt 0) { $suggestContext = $ContextSize }
@@ -1207,7 +1208,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     $compact = Get-AutoCompactLimit -Context $context
     if ($context -ne 131072) {
-        Write-Host "Auto-compact token limit will be $compact. Only 110000 at context 131072 was tested. Other sizes keep the same 21072-token gap and were not measured."
+        Write-Host "Auto-compact token limit will be $compact. This leaves roughly one quarter of the window free."
     }
     if (@(0, 8, 16, 24, 41) -notcontains $moe) {
         Write-Host "$moe was not one of the measured --n-cpu-moe values (0, 8, 16, 24, or all 41 layers)."
@@ -1283,6 +1284,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
 
     $python = Find-PythonExecutable
+    $codingWorkflowSupported = $false
     if ([string]::IsNullOrWhiteSpace($python)) {
         Write-Host 'Python 3 was not found on PATH.' -ForegroundColor Yellow
         Write-Host 'The model server can still be installed. The Codex desktop catalog needs Python.'
@@ -1290,6 +1292,11 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         Write-Host 'If typing python opens the Microsoft Store, turn off the python app execution aliases, then run this installer again.'
     } else {
         Write-Host "Python: $python"
+        $versionOK = & $python -c 'import sys; print(int(sys.version_info >= (3, 11)))'
+        $codingWorkflowSupported = ($LASTEXITCODE -eq 0 -and $versionOK -eq '1')
+    }
+    if (!$codingWorkflowSupported) {
+        Write-Warning 'Skipping coding roles and the flagship-code skill. Install Python 3.11 or later and rerun install.ps1 to add them.'
     }
 
     $codexCmd = Get-Command codex -ErrorAction SilentlyContinue
@@ -1400,7 +1407,6 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
             throw "SkipLlamaDownload was set, and $serverExe does not exist."
         }
     } else {
-        . (Join-Path $PSScriptRoot 'scripts\Qwen.Common.ps1')
         if (Test-Path -LiteralPath $serverExe) {
             $live = @(Get-QwenLlamaProcess -ServerPath $serverExe)
             if ($live.Count -gt 0) {
@@ -1569,7 +1575,6 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         gpuPowerLimitWatts = $watts
         thinking = $thinkingOn
         mtp = $mtpOn
-        mtpDraftMax = 2
         toolMode = $toolModeName
         codexApps = $appsOn
         codexPlugins = $appsOn
@@ -1590,7 +1595,13 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         pythonExe = $python
         psmuxVersion = $PsmuxVersion
     }
-    Write-Utf8File -Path (Join-Path $chosenDir 'qwen.config.json') -Text (($settings | ConvertTo-Json -Depth 8) + "`r`n")
+    $freeKiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+    $profileSettings = Get-QwenCodingProfile -Settings $settings -Previous $previous -GpuMiB $maxMib -AvailableRamGB ($freeKiB * 1KB / 1GB) -SystemRamGB $ramGb
+    foreach ($key in $profileSettings.Keys) { $settings[$key] = $profileSettings[$key] }
+    Write-Host "Runtime settings: loadMode=$($settings.loadMode), lazyMode=$($settings.lazyMode), draft depth=$($settings.mtpDraftMax), slots=$($settings.parallelSlots), ubatch=$($settings.ubatchSize), RAM cap=$ramCap GB."
+    $settingsPath = Join-Path $chosenDir 'qwen.config.json'
+    Backup-UserFile $settingsPath
+    Write-Utf8File -Path $settingsPath -Text (($settings | ConvertTo-Json -Depth 8) + "`r`n")
     Write-Host "Wrote $(Join-Path $chosenDir 'qwen.config.json'). Edit that file and restart the server to change settings."
 
     $modelJson = Read-Utf8File -Path (Join-Path $PSScriptRoot 'templates\models.json')
@@ -1614,7 +1625,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         '__COMPACT__' = "$compact"
         '__APPS__' = $appsFlag
         '__PLUGINS__' = $appsFlag
-        '__EFFORT__' = 'xhigh'
+        '__EFFORT__' = 'high'
     }
     $codexHome = Join-Path $env:USERPROFILE '.codex'
     if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
@@ -1625,6 +1636,10 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     $profilePath = Join-Path $codexHome 'qwen-local.config.toml'
     if ((Test-Path -LiteralPath $profilePath) -and ((Read-Utf8File -Path $profilePath) -ne $profileToml)) {
         Backup-UserFile -Path $profilePath
+    }
+    if ($codingWorkflowSupported) {
+        . (Join-Path $PSScriptRoot 'scripts\Qwen.Workflow.ps1')
+        Install-QwenWorkflow -InstallDir $chosenDir -CodexHome $codexHome -Templates (Join-Path $PSScriptRoot 'templates')
     }
     Write-Utf8File -Path $profilePath -Text $profileToml
     Write-Host "Wrote $profilePath"

@@ -9,9 +9,9 @@ Use this procedure on the PC that will store the model. The examples use the def
 3. Run `nvidia-smi`.
 4. Find **CUDA Version** in the output. The pinned server requires 12.4 or later.
 5. If the command fails or the driver is too old, install a current [NVIDIA driver](https://www.nvidia.com/Download/index.aspx).
-6. Install [Python 3 for Windows](https://www.python.org/downloads/windows/). Select **Add python.exe to PATH** in the installer.
+6. Install [Python 3.11 or later for Windows](https://www.python.org/downloads/windows/) for the coding roles and the `flagship-code` skill. Select **Add python.exe to PATH** in the installer.
 7. Open a new PowerShell window.
-8. Run `python --version`. The output must start with `Python 3`. If the Microsoft Store opens, check the Python entries in **Manage app execution aliases**.
+8. Run `python --version` and check that it reports 3.11 or later. If the Microsoft Store opens, check the Python entries in **Manage app execution aliases**. With an older Python 3, setup installs the base configuration and skips the coding workflow. After upgrading Python, rerun setup to add the workflow.
 9. Install the Codex CLI with the official installer.
 
    ```powershell

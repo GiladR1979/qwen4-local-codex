@@ -16,6 +16,8 @@ jobs:
         run: shellcheck -x mac/install.sh mac/uninstall.sh
       - name: python syntax
         run: python3 -m py_compile tools/compact-thread.py scripts/catalog-server.py
+      - name: proxy unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py"
       - name: json
         run: python3 -m json.tool templates/models.json >/dev/null && python3 -m json.tool templates/qwen.config.example.json >/dev/null && python3 -m json.tool templates/tool-config.json >/dev/null
       - name: unexpected addresses
@@ -40,6 +42,12 @@ jobs:
       - name: Windows launcher with paths containing spaces
         shell: powershell
         run: .\tests\windows-launch.ps1
+      - name: Runtime profile selection and upgrades
+        shell: powershell
+        run: .\tests\windows-profile.ps1
+      - name: Coding workflow install and uninstall
+        shell: powershell
+        run: .\tests\windows-workflow.ps1
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |
@@ -49,6 +57,7 @@ jobs:
             'install.ps1',
             'uninstall.ps1',
             'scripts\Qwen.Common.ps1',
+            'scripts\Qwen.Workflow.ps1',
             'scripts\start-qwen.ps1',
             'scripts\stop-qwen.ps1',
             'scripts\qwen-codex.ps1',

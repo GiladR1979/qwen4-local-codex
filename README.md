@@ -11,6 +11,7 @@ Use a Windows 11 PC to run Qwen4-35B-A3B with llama.cpp. Use the `qwen` command 
 | Disk space | Approximately 40 GB free for the installer, server, and model |
 | Model download | Approximately 32 GB in two GGUF files |
 | Windows account | Administrator access for installation |
+| Coding roles and `flagship-code` | Python 3.11 or later on the Windows PC |
 
 The measurements apply to one RTX 3090. For other GPUs, see the [memory settings and test results](docs/tuning.md).
 
@@ -39,7 +40,7 @@ The measurements apply to one RTX 3090. For other GPUs, see the [memory settings
 
 | Component | Version or function |
 | --- | --- |
-| Windows model server | llama.cpp release `b13098`, CUDA 12.4, Responses API, default port `8090` |
+| Windows model server | llama.cpp release `b13145`, CUDA 12.4, Responses API, default port `8090` |
 | Model | Unsloth `Qwen4-35B-A3B-GGUF`, quantization `UD-IQ4_XS`, model name `qwen4-35b-a3b` |
 | Windows proxy | Supplies the model catalog and converts Codex tool requests. Uses local port `8091` by default. |
 | Tested Codex clients | CLI 0.175 and Windows Store app 26.1201.x |

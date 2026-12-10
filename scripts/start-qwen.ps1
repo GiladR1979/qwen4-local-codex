@@ -3,7 +3,7 @@
     Start the local llama.cpp server for Qwen4-35B-A3B.
 
 .DESCRIPTION
-    Flags match the tested Windows setup (llama.cpp b13098, CUDA 12.4, RTX 3090).
+    Flags match the tested Windows setup (llama.cpp b13145, CUDA 12.4, RTX 3090).
     The install folder is the folder this script lives in. Values you do not pass
     come from qwen.config.json in that folder.
 
@@ -119,6 +119,12 @@ $gpuLayers = [int](Get-QwenSetting $settings 'gpuLayers' 99)
 $kvType = [string](Get-QwenSetting $settings 'kvCacheType' 'q8_0')
 $mtpOn = [bool](Get-QwenSetting $settings 'mtp' $true)
 $mtpDraft = [int](Get-QwenSetting $settings 'mtpDraftMax' 2)
+$loadMode = [string](Get-QwenSetting $settings 'loadMode' 'mmap')
+$lazyMode = [string](Get-QwenSetting $settings 'lazyMode' 'on')
+if ($loadMode -notin @('none', 'mmap')) { throw "loadMode must be none or mmap." }
+if ($lazyMode -notin @('off', 'on')) { throw "lazyMode must be off or on." }
+$fitMode = ([string](Get-QwenSetting $settings 'fit' 'off')).ToLowerInvariant()
+if ($fitMode -notin @('off', 'on')) { throw "fit must be off or on." }
 if ($PSBoundParameters.ContainsKey('NoThink')) {
     $thinkingOn = -not [bool]$NoThink
 } else {
@@ -143,8 +149,19 @@ if (-not (Test-Path -LiteralPath $keyFile)) {
     throw "API key file not found: $keyFile. Run install.ps1. It generates the key."
 }
 
+function Get-ModelAsset([string]$SettingName) {
+    $asset = [string](Get-QwenSetting $settings $SettingName '')
+    if (!$asset -or [IO.Path]::IsPathRooted($asset)) { return $asset }
+    return (Join-Path $PSScriptRoot $asset)
+}
+
+$engram = Get-ModelAsset 'engramRelativePath'
+if ($engram -and !(Test-Path -LiteralPath $engram -PathType Leaf)) { throw "Missing configured engram: $engram" }
+$slots = [int](Get-QwenSetting $settings 'parallelSlots' 1)
+if ($slots -lt 1) { throw 'parallelSlots must be positive.' }
+
 # llama.cpp discovers the remaining shards beside the first file.
-if ((Split-Path -Leaf $model) -match '^(.*)-00001-of-(\d{5})\.gguf$') {
+if (!$engram -and (Split-Path -Leaf $model) -match '^(.*)-00001-of-(\d{5})\.gguf$') {
     $lastShard = '{0}-{1}-of-{1}.gguf' -f $Matches[1], $Matches[2]
     if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $model) $lastShard))) {
         throw "Missing model shard: $lastShard. Run install.ps1 to finish the download."
@@ -167,19 +184,41 @@ $sargs = @(
     '--port', "$Port",
     '--api-key-file', $keyFile,
     '-c', "$Ctx",
-    '-np', '1',
-    '-ngl', "$gpuLayers",
+    '-np', "$slots", '--kv-unified',
+    '--cache-ram', "$(Get-QwenSetting $settings 'cacheRamMiB' 4096)",
+    '--ctx-checkpoints', "$(Get-QwenSetting $settings 'ctxCheckpoints' 16)",
+    '--checkpoint-min-step', "$(Get-QwenSetting $settings 'checkpointMinStep' 2048)",
+    '--slot-prompt-similarity', "$(Get-QwenSetting $settings 'slotPromptSimilarity' 0.5)",
+    '-b', "$(Get-QwenSetting $settings 'batchSize' 2048)",
+    '-ub', "$(Get-QwenSetting $settings 'ubatchSize' 512)",
+    '-ngl', "$gpuLayers", '--fit', $fitMode, '-lv', '4',
     '-fa', 'on',
     '-ctk', $kvType,
     '-ctv', $kvType,
-    '--load-mode', 'mmap',
-    '--lazy-mode', 'on',
+    '--load-mode', $loadMode,
+    '--lazy-mode', $lazyMode,
     '-ot', 'per_layer_token_embd=CPU',
     '--jinja',
-    '--no-mmproj',
     '--metrics'
 )
-if ($mtpOn) {
+if ($engram) { $sargs += @('--ple', $engram) }
+$mmproj = Get-ModelAsset 'mmprojRelativePath'
+if ([bool](Get-QwenSetting $settings 'vision' $false)) {
+    if (!$mmproj -or !(Test-Path -LiteralPath $mmproj -PathType Leaf)) { throw 'Missing configured vision projector.' }
+    $sargs += @('--mmproj', $mmproj)
+} else {
+    $sargs += '--no-mmproj'
+}
+$lora = Get-ModelAsset 'loraRelativePath'
+if ($lora) {
+    if (!(Test-Path -LiteralPath $lora -PathType Leaf)) { throw "Missing configured LoRA: $lora" }
+    $sargs += @('--lora', $lora)
+}
+$dflash = Get-ModelAsset 'dflashRelativePath'
+$spec = [string](Get-QwenSetting $settings 'specType' 'draft-mtp')
+if ($mtpOn -and $spec -eq 'draft-dflash2' -and $dflash -and (Test-Path -LiteralPath $dflash -PathType Leaf)) {
+    $sargs += @('-md', $dflash, '--spec-type', 'draft-dflash2')
+} elseif ($mtpOn) {
     $sargs += @('--spec-type', 'draft-mtp', '--spec-draft-n-max', "$mtpDraft")
 }
 if ($CpuMoe -gt 0) {
@@ -200,7 +239,8 @@ if (-not $thinkingOn) {
         '--top-p', "$(Get-QwenSettingPath $settings 'sampling.thinking.topP' 0.95)",
         '--top-k', "$(Get-QwenSettingPath $settings 'sampling.thinking.topK' 20)",
         '--min-p', "$(Get-QwenSettingPath $settings 'sampling.thinking.minP' 0)",
-        '--presence-penalty', "$(Get-QwenSettingPath $settings 'sampling.thinking.presencePenalty' 0)"
+        '--presence-penalty', "$(Get-QwenSettingPath $settings 'sampling.thinking.presencePenalty' 0)",
+        '--repeat-penalty', "$(Get-QwenSettingPath $settings 'sampling.thinking.repeatPenalty' 1.0)"
     )
 }
 

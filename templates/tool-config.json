@@ -1,5 +1,10 @@
 {
   "mode": "search",
+  "profile": "coding",
+  "coding_namespaces": [
+    "functions", "multi_agent_v1", "multi_agent_v2", "mcp__node_repl",
+    "mcp__serena", "mcp__context7", "mcp__ast_grep", "mcp__github", "mcp__codex_apps__github"
+  ],
   "always": [
     "multi_agent_v1",
     "mcp__cua_repl",

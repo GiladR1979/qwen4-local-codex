@@ -1,0 +1,19 @@
+# BEGIN qwen-local (managed by qwen4-local-codex install.ps1)
+# Local Qwen provider for the Codex desktop app.
+# base_url is the proxy on this PC. Quit the Codex app and reopen it after this block changes.
+# This block does not set your default model.
+# Windows uses an auth command, not env_key. Codex refuses a provider that sets both.
+
+[model_providers.qwen-local]
+model_catalog_url = "__CATALOG_URL__"
+name = "qwen-local"
+base_url = "__BASE_URL__"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+stream_idle_timeout_ms = 900000
+
+[model_providers.qwen-local.auth]
+command = "powershell.exe"
+args = ["-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write([Environment]::GetEnvironmentVariable('QWEN_API_KEY','User'))"]
+# END qwen-local (managed by qwen4-local-codex install.ps1)

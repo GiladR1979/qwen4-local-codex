@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reference only. The tested task is named "GPU power limit" and runs nvidia-smi -pl 250 as SYSTEM at boot.
+     install.ps1 creates "Qwen GPU power limit" only when you set a wattage, and it checks the card's min and max first.
+     The default is not to set a power limit. S-1-5-18 is the Windows SYSTEM account, not a person. -->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <URI>\GPU power limit</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+  </Settings>
+  <Triggers>
+    <BootTrigger />
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\Windows\System32\nvidia-smi.exe</Command>
+      <Arguments>-pl 250</Arguments>
+    </Exec>
+  </Actions>
+</Task>

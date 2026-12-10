@@ -1,0 +1,42 @@
+{
+  "models": [
+    {
+      "slug": "qwen4-35b-a3b",
+      "display_name": "Qwen4 35B-A3B (local)",
+      "description": "llama.cpp on the Windows PC",
+      "default_reasoning_level": "high",
+      "supported_reasoning_levels": [
+        {
+          "description": "Fast, minimal thinking",
+          "effort": "low"
+        },
+        {
+          "description": "Default thinking",
+          "effort": "high"
+        },
+        {
+          "description": "Deep thinking",
+          "effort": "xhigh"
+        }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "context_window": 131072,
+      "max_context_window": 131072,
+      "auto_compact_token_limit": 110000,
+      "experimental_supported_tools": [],
+      "input_modalities": ["text"],
+      "truncation_policy": {
+        "limit": 10000,
+        "mode": "tokens"
+      },
+      "include_apps_usage_instructions": false,
+      "supports_search_tool": true,
+      "use_responses_lite": false,
+      "support_verbosity": false,
+      "base_instructions": "You are a coding assistant working in the current project. Read relevant files before editing. Apply the requested change with the available tools, respect project instructions and approvals, and run the relevant tests. Split large edits into small, complete tool calls. If a tool rejects incomplete arguments, retry in smaller pieces. Report what you verified."
+    }
+  ]
+}

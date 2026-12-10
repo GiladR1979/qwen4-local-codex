@@ -1,0 +1,27 @@
+{
+  "mode": "search",
+  "always": [
+    "multi_agent_v1",
+    "mcp__cua_repl",
+    "mcp__node_repl"
+  ],
+  "keywords": {
+    "mcp__codex_apps__gmail": ["gmail", "email", "e-mail", "inbox"],
+    "mcp__codex_apps__google_calendar": ["calendar", "meeting", "appointment", "availability"],
+    "mcp__codex_apps__google_contacts": ["contact"],
+    "mcp__codex_apps__google_drive": ["google drive", "drive", "google doc", "google sheet", "spreadsheet", "google slides"],
+    "mcp__codex_apps__github": ["github", "pull request"],
+    "mcp__codex_apps__automations": ["automation", "remind me", "reminder"],
+    "mcp__codex_apps__codex_document_control": ["document control", "document session"],
+    "mcp__codex_apps__sites": ["chatgpt site", "publish a site"],
+    "mcp__codex_apps__chatgpt_space": ["chatgpt space"],
+    "mcp__codex_apps__health": ["health data", "apple health", "my health"],
+    "mcp__codex_apps__plugin_management": ["plugin", "install an app"],
+    "mcp__codex_apps__pets": ["pet "],
+    "mcp__codex_apps__vercel": ["vercel"]
+  },
+  "desc_chars": 300,
+  "param_desc_chars": 100,
+  "max_namespace_chars": 90000,
+  "max_total_chars": 130000
+}

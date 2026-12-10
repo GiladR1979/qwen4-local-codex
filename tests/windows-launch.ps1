@@ -38,7 +38,12 @@ class Program {
         '--presence-penalty' = '1'
     }.GetEnumerator()) {
         $index = [array]::IndexOf($received, $entry.Key)
-        if ($index -lt 0 -or $received[$index + 1] -ne $entry.Value) {
+        $actual = if ($index -ge 0 -and $index + 1 -lt $received.Count) { $received[$index + 1] } else { '' }
+        $same = $actual -eq $entry.Value
+        if (-not $same -and (Test-Path -LiteralPath $actual) -and (Test-Path -LiteralPath $entry.Value)) {
+            $same = (Get-Item -LiteralPath $actual).FullName -eq (Get-Item -LiteralPath $entry.Value).FullName
+        }
+        if ($index -lt 0 -or -not $same) {
             throw "Unexpected launcher argument for $($entry.Key): $($received -join ', ')"
         }
     }

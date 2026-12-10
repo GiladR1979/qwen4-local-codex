@@ -16,7 +16,7 @@ The measurements apply to one RTX 3090. For other GPUs, see the [memory settings
 
 ## Install on the PC
 
-1. Get the source files. While [pull request 1](https://github.com/GiladR1979/qwen4-local-codex/pull/1) is open, download the [installer branch ZIP file](https://github.com/GiladR1979/qwen4-local-codex/archive/refs/heads/cursor/qwen-local-codex-baf4.zip).
+1. Download the [source ZIP file from the main branch](https://github.com/GiladR1979/qwen4-local-codex/archive/refs/heads/main.zip).
 2. In File Explorer, select **Extract All** for the ZIP file.
 3. Open the extracted folder that contains `install.ps1`.
 4. Complete the [Windows installation procedure](docs/windows.md). The procedure includes a server check and a test message in Codex.

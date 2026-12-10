@@ -172,7 +172,8 @@ param(
     [string]$ModelRepo = 'unsloth/Qwen4-35B-A3B-GGUF',
     [string]$Quant = 'UD-IQ4_XS',
     [string]$PsmuxVersion = 'v3.4.0',
-    [string]$PsmuxSha256 = 'a66b6be7c13c6fa0dc3660a267b9e34eaa91a4eb7f07fbd55a0468018bd0f721',
+    [ValidatePattern('^[a-fA-F0-9]{64}$')]
+    [string]$PsmuxSha256,
     [int]$GpuPowerLimitWatts = -1,
     [double]$MaxRamGB = -1,
     [int]$GpuLayers = -1,
@@ -435,15 +436,15 @@ function Invoke-ResumeDownload {
     Write-Host "  $Url"
     Write-Host "  -> $Destination"
     $code = Invoke-Curl -ArgumentList @('-L', '--fail', '--retry', '5', '--retry-delay', '2', '-C', '-', '-o', $Destination, $Url)
-    if ($code -ne 0) {
-        Write-Host 'Resume failed. Starting this file again from the beginning.'
+    if ($code -eq 33) {
+        Write-Host 'The server declined the range request. Restarting this file.'
         if (Test-Path -LiteralPath $Destination) {
             Remove-Item -LiteralPath $Destination -Force
         }
         $code = Invoke-Curl -ArgumentList @('-L', '--fail', '--retry', '5', '--retry-delay', '2', '-o', $Destination, $Url)
-        if ($code -ne 0) {
-            throw "Download failed (curl exit $code): $Url"
-        }
+    }
+    if ($code -ne 0) {
+        throw "Download failed (curl exit $code): $Url. Run the installer again to resume."
     }
     if ($ExpectedSize -gt 0) {
         $have = [int64](Get-Item -LiteralPath $Destination).Length
@@ -532,7 +533,7 @@ function Get-ModelFileListing {
         return $null
     }
     try {
-        $items = @(Read-Utf8File -Path $temp | ConvertFrom-Json)
+        $items = Read-Utf8File -Path $temp | ConvertFrom-Json
     } finally {
         Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
     }
@@ -810,7 +811,7 @@ function Install-OpenSshForTailscale {
         Write-Host 'Installing OpenSSH Server. This can take a few minutes and may download a Windows feature.'
         $result = Add-WindowsCapability -Online -Name $cap.Name
         $script:State.openSshInstalledByUs = $true
-        Write-Host "OpenSSH capability: $($result.State). Restart needed: $($result.RestartNeeded)"
+        Write-Host "OpenSSH installation finished. Restart needed: $($result.RestartNeeded)"
         if ("$($result.RestartNeeded)" -eq 'True') {
             Write-Host 'Restart Windows, then run install.ps1 again to finish SSH setup.'
         }
@@ -1122,6 +1123,9 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     $chosenDir = [System.IO.Path]::GetFullPath($chosenDir)
     $repoRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
+    if ($chosenDir -eq [System.IO.Path]::GetPathRoot($chosenDir)) {
+        throw 'Choose a dedicated install folder such as C:\Qwen.'
+    }
     if ($chosenDir.TrimEnd('\') -eq $repoRoot.TrimEnd('\')) {
         throw 'Choose a folder that is not the repo folder. C:\Qwen is the default.'
     }
@@ -1131,10 +1135,10 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     $suggestRam = Get-SuggestedRamCapGb -RamGb $ramGb
     $suggestContext = $plan.Context
     $suggestMoe = $plan.CpuMoe
-    if ($PSBoundParameters.ContainsKey('ContextSize') -and $ContextSize -gt 0) { $suggestContext = $ContextSize }
-    if ($PSBoundParameters.ContainsKey('CpuMoe') -and $CpuMoe -ge 0) { $suggestMoe = $CpuMoe }
+    if ($ContextSize -gt 0) { $suggestContext = $ContextSize }
+    if ($CpuMoe -ge 0) { $suggestMoe = $CpuMoe }
     $suggestRamUse = $suggestRam
-    if ($PSBoundParameters.ContainsKey('MaxRamGB') -and $MaxRamGB -ge 0) { $suggestRamUse = $MaxRamGB }
+    if ($MaxRamGB -ge 0) { $suggestRamUse = $MaxRamGB }
     $suggestKv = 'q8_0'
     if (-not [string]::IsNullOrWhiteSpace($KvCacheType)) { $suggestKv = $KvCacheType }
     $suggestLayers = 99
@@ -1315,36 +1319,49 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     } else {
         $modelRoot = Join-Path $chosenDir (Join-Path 'models' $modelRootName)
     }
-    $files = Get-ModelFileListing -Repo $ModelRepo -QuantName $Quant
-    $usedLiveListing = $true
-    if ($null -eq $files -or @($files).Count -eq 0) {
-        $usedLiveListing = $false
-        $files = @(Get-RecordedModelFile -QuantName $Quant)
-        if (@($files).Count -eq 0) {
-            throw "Could not read https://huggingface.co/api/models/$ModelRepo/tree/main/$Quant and there is no built-in file list for quant $Quant."
+    $quantDir = Join-Path $modelRoot $Quant
+    $installDrive = [System.IO.Path]::GetPathRoot($chosenDir)
+    $spaceNeeded = @{ $installDrive = 2GB }
+    if ($SkipModelDownload) {
+        $ggufs = @(Get-ChildItem -LiteralPath $quantDir -Filter '*.gguf' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notlike '*mmproj*' -and ($_.Name -notmatch '-\d+-of-\d+\.gguf$' -or $_.Name -like '*-00001-of-*') })
+        if ($ggufs.Count -ne 1) {
+            throw "Expected one model (a single GGUF or a first shard) in $quantDir. Found $($ggufs.Count)."
         }
-        Write-Host 'Could not read the live Hugging Face file list. Using the file names and sizes recorded for UD-IQ4_XS when this repo was written.'
+        $firstModel = $ggufs[0].FullName
+        if ($ggufs[0].Name -match '^(.*)-00001-of-(\d{5})\.gguf$') {
+            $prefix = $Matches[1]
+            $count = $Matches[2]
+            for ($i = 1; $i -le [int]$count; $i++) {
+                $part = Join-Path $quantDir ('{0}-{1:D5}-of-{2}.gguf' -f $prefix, $i, $count)
+                if (-not (Test-Path -LiteralPath $part -PathType Leaf)) { throw "Missing model shard: $part" }
+            }
+        }
     } else {
-        Write-Host 'Using the current Hugging Face file list for this quant.'
-    }
-    $totalBytes = [int64]0
-    $alreadyBytes = [int64]0
-    foreach ($file in @($files)) {
-        $totalBytes += [int64]$file.Size
-        $existingPath = Join-Path $modelRoot (($file.RelativePath -replace '/', '\'))
-        if (Test-Path -LiteralPath $existingPath) {
-            $alreadyBytes += [int64](Get-Item -LiteralPath $existingPath).Length
+        $files = @(Get-ModelFileListing -Repo $ModelRepo -QuantName $Quant)
+        if (-not $files -and $ModelRepo -eq 'unsloth/Qwen4-35B-A3B-GGUF') {
+            $files = @(Get-RecordedModelFile -QuantName $Quant)
+            if ($files) { Write-Host 'Using the recorded file list for the default model.' }
+        }
+        if (-not $files) {
+            throw "No GGUF files found for $ModelRepo/$Quant. Check the repository, quant folder and connection."
+        }
+        $firstModel = Join-Path $modelRoot $files[0].RelativePath
+        $modelDrive = [System.IO.Path]::GetPathRoot($modelRoot)
+        foreach ($file in $files) {
+            $existingPath = Join-Path $modelRoot $file.RelativePath
+            $existingBytes = 0
+            if (Test-Path -LiteralPath $existingPath) {
+                $existingBytes = (Get-Item -LiteralPath $existingPath).Length
+            }
+            $spaceNeeded[$modelDrive] += [Math]::Max([int64]0, [int64]$file.Size - $existingBytes)
         }
     }
-    $free = [int64](New-Object System.IO.DriveInfo([System.IO.Path]::GetPathRoot($chosenDir))).AvailableFreeSpace
-    $remainingModel = $totalBytes - $alreadyBytes
-    if ($remainingModel -lt 0) { $remainingModel = 0 }
-    $need = $remainingModel + 2GB
-    if ($SkipModelDownload) { $need = 2GB }
-    if ($free -lt $need) {
-        $freeGb = [math]::Round($free / 1GB, 1)
-        $needGb = [math]::Round($need / 1GB, 1)
-        throw "Drive $([System.IO.Path]::GetPathRoot($chosenDir)) has about $freeGb GB free. This step wants about $needGb GB."
+    foreach ($drive in $spaceNeeded.Keys) {
+        $free = [System.IO.DriveInfo]::new($drive).AvailableFreeSpace
+        if ($free -lt $spaceNeeded[$drive]) {
+            throw ("Drive {0} has {1:N1} GB free. This install needs {2:N1} GB there." -f $drive, ($free / 1GB), ($spaceNeeded[$drive] / 1GB))
+        }
     }
 
     $script:State = [ordered]@{
@@ -1442,13 +1459,8 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
 
     Write-Step 'Downloading the model'
-    $firstRelative = ''
     if ($SkipModelDownload) {
-        Write-Host 'Skipping the model download, as requested.'
-        $guess = Join-Path $modelRoot (($Quant + '\' + $script:KnownShards[0].Name))
-        if (Test-Path -LiteralPath $guess) {
-            $firstRelative = $guess.Substring($chosenDir.Length).TrimStart('\')
-        }
+        Write-Host "Using existing model: $firstModel"
     } else {
         $verifyHash = $VerifyChecksum
         if (-not $verifyHash -and -not $SkipChecksum -and -not $NonInteractive) {
@@ -1475,30 +1487,12 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
                     Write-Host 'SHA-256 matches.'
                 }
             }
-            if ($firstRelative -eq '' -or $file.RelativePath -like '*-00001-of-*') {
-                if ($file.RelativePath -like '*-00001-of-*' -or $firstRelative -eq '') {
-                    $fullModel = Join-Path $modelRoot $relativeWin
-                    if ($fullModel.StartsWith($chosenDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-                        $firstRelative = $fullModel.Substring($chosenDir.Length).TrimStart('\')
-                    } else {
-                        $firstRelative = $fullModel
-                    }
-                }
-            }
-        }
-        if (-not $usedLiveListing) {
-            Write-Host 'The recorded sizes were about 20.5 GB + 11.5 GB. The tested notes said the quant was about 31.9 GB.'
-        }
-        Write-Host 'Benchmarks were measured on the UD-IQ4_XS files in the tested setup. If Hugging Face has replaced those files, speeds can differ.'
-    }
-    if ([string]::IsNullOrWhiteSpace($firstRelative)) {
-        $candidate = Get-ChildItem -LiteralPath (Join-Path $modelRoot $Quant) -Filter '*-00001-of-*.gguf' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($candidate) {
-            $firstRelative = $candidate.FullName.Substring($chosenDir.Length).TrimStart('\')
         }
     }
-    if ([string]::IsNullOrWhiteSpace($firstRelative)) {
-        throw 'Could not find the first GGUF shard (the file whose name contains -00001-of-).'
+    $installPrefix = $chosenDir.TrimEnd('\') + '\'
+    $firstRelative = $firstModel
+    if ($firstModel.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $firstRelative = $firstModel.Substring($installPrefix.Length)
     }
 
     Write-Step 'API key'
@@ -1606,7 +1600,6 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     $searchFlag = 'false'
     if ($toolModeName -eq 'search') { $searchFlag = 'true' }
     $modelJson = [regex]::Replace($modelJson, '("supports_search_tool"\s*:\s*)(true|false)', ('${1}' + $searchFlag))
-    $modelJson = $modelJson.Replace('"llama.cpp llama-server"', '"llama.cpp on the Windows PC, port 8090"')
     Write-Utf8File -Path (Join-Path $catalogRuntime 'models.json') -Text $modelJson
     Write-Utf8File -Path (Join-Path $codexRuntime 'qwen4-model.json') -Text $modelJson
 
@@ -1708,13 +1701,11 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
             $zipUrl = "https://github.com/psmux/psmux/releases/download/$PsmuxVersion/$zipName"
             $zipPath = Join-Path (Join-Path $chosenDir 'downloads') $zipName
             Invoke-ResumeDownload -Url $zipUrl -Destination $zipPath -ExpectedSize 0
-            $checkHash = $false
-            if ($PSBoundParameters.ContainsKey('PsmuxSha256') -or $PsmuxVersion -eq $script:PsmuxDefaultVersion) {
-                $checkHash = $true
-            }
-            if ($checkHash) {
+            $expectedHash = $PsmuxSha256
+            if (-not $expectedHash -and $PsmuxVersion -eq $script:PsmuxDefaultVersion) {
                 $expectedHash = $script:PsmuxDefaultSha
-                if ($PSBoundParameters.ContainsKey('PsmuxSha256')) { $expectedHash = $PsmuxSha256.ToLowerInvariant() }
+            }
+            if ($expectedHash) {
                 $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
                 if ($actualHash -ne $expectedHash.ToLowerInvariant()) {
                     throw "psmux zip SHA-256 mismatch. Expected $expectedHash, got $actualHash."
@@ -1835,6 +1826,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     if ($shouldStart) {
         Write-Step 'Starting the server once to check it'
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $chosenDir 'start-qwen.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'The model launcher failed. See the error above.' }
         $up = $false
         for ($i = 0; $i -lt 60 -and -not $up; $i++) {
             Start-Sleep -Seconds 3
@@ -1859,6 +1851,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         Write-Host "Server is up: http://127.0.0.1:$Port/v1" -ForegroundColor Green
         if (-not [string]::IsNullOrWhiteSpace($python)) {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $chosenDir 'start-catalog.ps1')
+            if ($LASTEXITCODE -ne 0) { throw 'The catalog launcher failed. See the error above.' }
         }
     }
 

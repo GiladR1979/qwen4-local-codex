@@ -50,7 +50,8 @@ $up = Test-QwenHealth
 if (-not $up) {
     Write-Host 'Starting Qwen server (takes about 40 seconds on the tested PC)...' -ForegroundColor Yellow
     $startScript = Join-Path $PSScriptRoot 'start-qwen.ps1'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $startScript | Out-Null
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $startScript
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     for ($i = 0; $i -lt 60 -and -not $up; $i++) {
         Start-Sleep -Seconds 3
         $up = Test-QwenHealth
@@ -95,7 +96,8 @@ if (-not (Test-CatalogUp)) {
         }
     }
     if (-not (Test-CatalogUp)) {
-        Write-Host "The catalog proxy is not answering on port $catalogPort. Codex goal mode and app tools need it. See logs\catalog-server.log and logs\proxy.log." -ForegroundColor Yellow
+        Write-Host "The catalog proxy is not answering on port $catalogPort. Codex goal mode and app tools need it. See logs\catalog-server.log and logs\proxy.log." -ForegroundColor Red
+        exit 1
     }
 }
 

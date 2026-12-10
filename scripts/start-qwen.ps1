@@ -198,7 +198,8 @@ if (-not $thinkingOn) {
         '--temp', "$(Get-QwenSettingPath $settings 'sampling.thinking.temp' 1.0)",
         '--top-p', "$(Get-QwenSettingPath $settings 'sampling.thinking.topP' 0.95)",
         '--top-k', "$(Get-QwenSettingPath $settings 'sampling.thinking.topK' 20)",
-        '--min-p', "$(Get-QwenSettingPath $settings 'sampling.thinking.minP' 0)"
+        '--min-p', "$(Get-QwenSettingPath $settings 'sampling.thinking.minP' 0)",
+        '--presence-penalty', "$(Get-QwenSettingPath $settings 'sampling.thinking.presencePenalty' 0)"
     )
 }
 
@@ -214,7 +215,9 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'llama-server.log'
 $outLog = Join-Path $logDir 'llama-server.out.log'
 
-$proc = Start-Process -FilePath $server -ArgumentList $sargs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput $outLog -PassThru
+# Start-Process joins its argument array with spaces before invoking Windows.
+$quotedArgs = foreach ($arg in $sargs) { '"{0}"' -f $arg }
+$proc = Start-Process -FilePath $server -ArgumentList $quotedArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput $outLog -PassThru
 Write-Host "llama-server started (PID $($proc.Id))."
 Write-Host "Log: $log"
 Write-Host "API: http://127.0.0.1:$Port/v1"

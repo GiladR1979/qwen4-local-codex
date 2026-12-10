@@ -33,19 +33,6 @@ die() {
   exit 1
 }
 
-if [ "$(uname -s)" != "Darwin" ]; then
-  die "this script is for macOS. On Windows, run install.ps1."
-fi
-if [ "$(id -u)" -eq 0 ]; then
-  die "run this as your normal user so the key goes into your login Keychain."
-fi
-
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TEMPLATE_JSON="$ROOT/templates/models.json"
-TEMPLATE_TOML="$ROOT/templates/qwen-local.mac.config.toml"
-[ -f "$TEMPLATE_JSON" ] || die "missing $TEMPLATE_JSON. Run this from a full copy of the repo."
-[ -f "$TEMPLATE_TOML" ] || die "missing $TEMPLATE_TOML. Run this from a full copy of the repo."
-
 NONINTERACTIVE=0
 SKIP_SSH=0
 INSTALL_CODEX=0
@@ -110,6 +97,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$(uname -s)" != "Darwin" ]; then
+  die "this script is for macOS. On Windows, run install.ps1."
+fi
+if [ "$(id -u)" -eq 0 ]; then
+  die "run this as your normal user so the key goes into your login Keychain."
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEMPLATE_JSON="$ROOT/templates/models.json"
+TEMPLATE_TOML="$ROOT/templates/qwen-local.mac.config.toml"
+[ -f "$TEMPLATE_JSON" ] || die "missing $TEMPLATE_JSON. Run this from a full copy of the repo."
+[ -f "$TEMPLATE_TOML" ] || die "missing $TEMPLATE_TOML. Run this from a full copy of the repo."
+
 case "$PORT" in
   ''|*[!0-9]*) die "port must be a number" ;;
 esac
@@ -123,7 +123,7 @@ if [ "$CONTEXT" -lt 4096 ]; then
   die "context must be at least 4096"
 fi
 case "$SSH_ALIAS" in
-  *[!A-Za-z0-9_-]*) die "ssh alias may contain only letters, numbers, dash, and underscore" ;;
+  ''|*[!A-Za-z0-9_-]*) die "ssh alias may contain only letters, numbers, dash, and underscore" ;;
 esac
 
 prompt() {
@@ -206,7 +206,7 @@ fi
 host_list=""
 for h in "${hosts[@]}"; do
   case "$h" in
-    *[!A-Za-z0-9._:-]*) die "host contains a character this script will not write into the shell function: $h" ;;
+    ''|*[!A-Za-z0-9._-]*) die "host contains a character this script will not write into the shell function: $h" ;;
   esac
   host_list="$host_list \"$h\""
 done
@@ -431,5 +431,7 @@ fi
 printf '\nDone.\n'
 printf 'Open a new terminal and type:  qwen\n'
 printf 'The function tries the PC, then runs:  codex --profile qwen-local\n'
-printf 'SSH, after the PC has your public key:  ssh %s\n' "$SSH_ALIAS"
-printf 'Inside that session:  tm    then    qwen\n'
+if [ "$SKIP_SSH" -eq 0 ]; then
+  printf 'SSH, after the PC has your public key:  ssh %s\n' "$SSH_ALIAS"
+  printf 'Inside that session:  tm    then    qwen\n'
+fi

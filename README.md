@@ -26,15 +26,26 @@ powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1
 ```
 
 4. Install **Codex** from the Microsoft Store (tested build OpenAI.Codex 26.1201.x).
-5. Open **PowerShell as Administrator**, go to this repo, and run:
+5. Download and extract the [installer branch ZIP](https://github.com/GiladR1979/qwen4-local-codex/archive/refs/heads/cursor/qwen-local-codex-baf4.zip) while PR #1 is open, or use Git:
+
+```powershell
+git clone https://github.com/GiladR1979/qwen4-local-codex.git
+Set-Location qwen4-local-codex
+if (!(Test-Path .\install.ps1)) {
+    git fetch origin pull/1/head
+    git switch --detach FETCH_HEAD
+}
+```
+
+6. Open **PowerShell as Administrator** in the folder containing `install.ps1`, and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-6. Press Enter to accept the defaults (`C:\Qwen`, context 131072, the whole model on the GPU). Say yes to remote access only if a Mac or phone will connect. The download is about 32 GB. If it stops, run the same command again.
-7. Copy the API key the installer prints. It is also in `C:\Qwen\api-key.txt`.
-8. Open a new PowerShell window and type:
+7. Choose a dedicated install folder (default `C:\Qwen`) and review the settings suggested for your GPU. Say yes to remote access only if a Mac or phone will connect. The download is about 32 GB. If it stops, run the same command again.
+8. Copy the API key the installer prints. It is also in `C:\Qwen\api-key.txt`.
+9. Open a new PowerShell window and type:
 
 ```powershell
 qwen

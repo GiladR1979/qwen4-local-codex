@@ -3,7 +3,7 @@
     {
       "slug": "qwen4-35b-a3b",
       "display_name": "Qwen4 35B-A3B (local)",
-      "description": "llama.cpp on the Windows PC, port 8090",
+      "description": "llama.cpp on the Windows PC",
       "default_reasoning_level": "high",
       "supported_reasoning_levels": [
         {

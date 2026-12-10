@@ -63,7 +63,7 @@ $env:INSTALL_ROOT = $PSScriptRoot
 $env:QWEN_ROOT = $PSScriptRoot
 $env:QWEN_PROXY_PORT = "$port"
 $env:QWEN_LLAMA_PORT = "$([int](Get-QwenSetting $settings 'port' 8090))"
-$proc = Start-Process -FilePath $python -ArgumentList @($scriptPath) -WorkingDirectory $work -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput $outLog -PassThru
+$proc = Start-Process -FilePath $python -ArgumentList ('"{0}"' -f $scriptPath) -WorkingDirectory $work -WindowStyle Hidden -RedirectStandardError $log -RedirectStandardOutput $outLog -PassThru
 Start-Sleep -Seconds 1
 if (Test-CatalogUp) {
     Write-Host "Catalog server started (PID $($proc.Id)) on http://127.0.0.1:$port/codex/models"

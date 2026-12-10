@@ -37,6 +37,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Windows launcher with paths containing spaces
+        shell: powershell
+        run: .\tests\windows-launch.ps1
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |

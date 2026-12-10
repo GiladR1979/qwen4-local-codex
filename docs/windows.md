@@ -39,9 +39,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 5. Answer the questions.
-   - Install folder. Press Enter for `C:\Qwen`. The tested machine used another drive. Any local folder is fine.
-   - Context length. Press Enter for `131072`. `65536` was the other measured length.
-   - CPU offload. Press Enter for `0` (everything on the GPU).
+   - Install folder. Press Enter for `C:\Qwen`. Choose a dedicated local folder. Uninstall with `-RemoveFiles` deletes that entire folder.
+   - Review the suggested context length and CPU offload. The 24 GB preset uses `131072` tokens and `0` MoE layers on CPU. Choose **No** at **Use these settings** to adjust them.
    - Remote access. Choose yes only when you want the Mac or the iPhone. You still install Tailscale yourself.
    - Power cap. Press Enter to skip. `200` was the value measured on the 3090.
 6. The model download is about 32 GB. If it stops, run the same command again. `curl.exe` resumes.
@@ -53,6 +52,16 @@ qwen
 ```
 
 The first start loads the model. On the tested PC that took about 40 seconds. Later starts are immediate if the server is already running.
+
+## Use a separate model drive
+
+Pass the parent of the quant folder to `-ModelDir`. For example, this command downloads the model into `E:\Models\Qwen4\UD-IQ4_XS` and installs the runtime in `C:\Qwen`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir C:\Qwen -ModelDir E:\Models\Qwen4
+```
+
+If the GGUF files are already there, add `-SkipModelDownload`. Keep every shard of the same model together in the quant folder. Uninstall with `-RemoveFiles` only deletes files under the install folder.
 
 ## What the key design is
 

@@ -31,7 +31,7 @@ Prompt speeds were written as approximate in the tested notes.
 
 ## One settings file
 
-The installer writes `qwen.config.json` in the install folder. `start-qwen.ps1`, `qwen-codex.ps1`, `start-catalog.ps1`, and the proxy read it. Change a value, then stop and start the server. The proxy re-reads `toolMode` when the file changes. A new listen port needs the proxy process restarted. Quit the Codex desktop app and open it again after a provider or tool-mode change. The app reads its config at startup.
+The installer writes `qwen.config.json` in the install folder. `start-qwen.ps1`, `qwen-codex.ps1`, `start-catalog.ps1`, and the proxy read it. For server settings such as CPU offload, sampling, and the RAM cap, edit the JSON and run `qwen-stop` followed by `qwen-start`. For context or port changes, stop the server and rerun the installer with the desired values so it regenerates the Codex profile and catalogs as well. The proxy re-reads `toolMode` when the file changes. A new listen port needs the proxy process restarted. Quit the Codex desktop app and open it again after a provider or tool-mode change. The app reads its config at startup.
 
 Command-line parameters on `start-qwen.ps1` override the file for that run. Installer parameters override the suggestion when you pass them.
 
@@ -60,7 +60,7 @@ On a 32 GB PC the measured RAM cap is 8 GB (working set about 20 GB down to 8 GB
 
 - `qwen.config.json` (`contextSize`), which `start-qwen.ps1` passes as `-c`
 - the CLI profile `model_context_window` and `model_auto_compact_token_limit`
-- `codex\models.json` (`context_window`, `max_context_window`, `auto_compact_token_limit`)
+- `codex\qwen4-model.json` and `catalog\models.json` (`context_window`, `max_context_window`, `auto_compact_token_limit`)
 
 At 131072 the compact limit is 110000. That pair was tested. For any other length the installer uses the same gap (21072 tokens). That formula was not measured on its own. A mismatch here is how a chat overflows the server while Codex still thinks there is room.
 

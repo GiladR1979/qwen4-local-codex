@@ -11,6 +11,7 @@ Use a Windows 11 PC to run Qwen4-35B-A3B with llama.cpp. Use the `qwen` command 
 | Disk space | Approximately 40 GB free for the installer, server, and model |
 | Model download | Approximately 32 GB in two GGUF files |
 | Windows account | Administrator access for installation |
+| Coding roles and `flagship-code` | Python 3.11 or later on the Windows PC |
 
 The measurements apply to one RTX 3090. For other GPUs, see the [memory settings and test results](docs/tuning.md).
 

@@ -430,7 +430,7 @@ def sync_catalogs():
         projector = cfg.get('vision_projector')
         modalities = ['text', 'image'] if projector and os.path.isfile(projector) else ['text']
         features = {'supports_search_tool': cfg.get('mode', 'search') == 'search',
-                    'input_modalities': modalities}
+                    'input_modalities': modalities, 'apply_patch_tool_type': 'freeform'}
         data = update_catalog(os.path.join(ROOT, 'models.json'), features)
         static = os.path.join(INSTALL_ROOT, 'codex', 'qwen4-model.json')
         if os.path.isfile(static):

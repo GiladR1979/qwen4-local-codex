@@ -7,6 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+if sys.version_info < (3, 11):
+    raise SystemExit("The read-only Qwen roles require Python 3.11 or later. Run this script with the Python executable shown by install.ps1.")
+
 import tomllib
 
 

@@ -5,6 +5,8 @@ description: Use the qwen-local Codex profile for execution-verified fixes to di
 
 # Flagship coding with Qwen
 
+Use Python 3.11 or later for the read-only runner. On Windows with multiple interpreters, use the full Python path printed by `install.ps1`.
+
 Run the stages below from the primary `qwen-local` session. Its children inherit its provider, enabled tools and sandbox permissions. If the spawn tool is deferred, search for `multi_agent_v1 spawn_agent`. Set its `agent_type` to the named role. For a fresh context use `fork_context=false` or `fork_turns="none"`, whichever the installed tool exposes. Give each child its own task, working directory and evidence. Wait for and close completed children to release their slots.
 
 **Read-only roles on Codex 0.175.** In a writable parent, use the bundled [read-only runner](scripts/read_only.py) for each architect or critic stage. The parent gathers the task, relevant symbols and call sites via Serena, Graphify or `rg`, and numbered source excerpts. For the critic, also include the actual `git diff` and command outputs. From the repository root, pipe this packet into `python "<skill-directory>/scripts/read_only.py" architect` or `critic`. Resolve the skill directory from the installed skill path. The runner uses the installed role's exact instructions, model and effort in a fresh read-only session. Shell, apps, plugins, external MCP servers and further agents are disabled. If the role returns `NEED_EVIDENCE`, run its requested read-only query in the parent and resubmit the packet with the result. Native named roles work in clients that enforce read-only permissions across all their tools. Keep `implementer` and `test_oracle` in the writable parent.

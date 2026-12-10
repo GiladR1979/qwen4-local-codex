@@ -52,6 +52,24 @@ class ToolProxy(unittest.TestCase):
             del self.config["vision_projector"]
             check(["text"])
 
+    def test_only_proxy_catalogs_advertise_freeform_patch(self):
+        # mac/install.sh renders the shared template for a direct llama-server connection.
+        template = (SCRIPT.parents[1] / "templates" / "models.json").read_bytes()
+        direct = json.loads(template)["models"][0]
+        self.assertIsNone(direct.get("apply_patch_tool_type"))
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            catalog = root / "catalog" / "models.json"
+            static = root / "codex" / "qwen4-model.json"
+            for path in (catalog, static):
+                path.parent.mkdir()
+                path.write_bytes(template)
+            with patch.object(proxy, "ROOT", str(catalog.parent)), patch.object(proxy, "INSTALL_ROOT", str(root)):
+                served = json.loads(proxy.sync_catalogs())["models"][0]
+            self.assertEqual(served["apply_patch_tool_type"], "freeform")
+            for path in (catalog, static):
+                self.assertEqual(json.loads(path.read_bytes())["models"][0], served)
+
     def test_search_appends_without_changing_previous_definitions(self):
         gmail = ns("mcp__codex_apps__gmail", [fn("list"), fn("search")])
         serena = ns("mcp__serena", [fn("refs"), fn("find")])

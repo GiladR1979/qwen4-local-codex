@@ -35,33 +35,27 @@ Retrieval still found all three codes. Broader coding-quality differences betwee
 | `specType` | `"draft-mtp"` | `--spec-type draft-mtp` | Uses the embedded MTP head. `draft-dflash2` uses a separate DFlash2 draft file from `dflashRelativePath`. |
 | `mtpDraftMax` | `1` | `--spec-draft-n-max 1` | Maximum draft tokens for embedded MTP. |
 | `ubatchSize` | `256` | `-ub 256` | Physical microbatch size. 512 was the earlier setting. |
-| `maxRamGB` | unchanged (repo default 8) | Windows working-set limit | Not part of the tuned profile. See the RAM tradeoff below. |
+| `maxRamGB` | 0 in the measured run | Windows working-set limit | A fresh install selects resident loading only when the cap is disabled or at least 18 GiB. |
 
 Other keys added for the coding profile: `parallelSlots` (the tuned run used 2 slots with one shared
 131,072-token KV pool), `cacheRamMiB`, `ctxCheckpoints`, `checkpointMinStep`, `slotPromptSimilarity`,
 `batchSize`, `vision`, `mmprojRelativePath`, `loraRelativePath` and `dflashRelativePath`.
 
-### Which GPUs get the tuned profile
+### How the installer selects the profile
 
-| GPU memory | Default loading and draft settings | Test status |
-| --- | --- | --- |
-| 24 GB class (20 GB to under 32 GB) | `loadMode` none, `lazyMode` off, `fit` off, `specType` draft-mtp, `mtpDraftMax` 1, `ubatchSize` 256, bundled Engram | Measured on one RTX 3090 24 GB |
-| 16 GB | `loadMode` mmap, `lazyMode` on, `specType` draft-mtp, `mtpDraftMax` 2, `ubatchSize` 512 | Tuned profile UNTESTED |
-| 12 GB | same as 16 GB | Tuned profile UNTESTED |
-| 8 GB | same as 16 GB | Tuned profile UNTESTED |
-| 32 GB or more | same as 16 GB | Tuned profile UNTESTED |
+For a fresh installation of `unsloth/Qwen4-35B-A3B-GGUF` at `UD-IQ4_XS`, the installer selects the measured settings
+when GPU memory is at least 23.2 GiB and below 32 GiB, Windows reports at least 18 GiB of available physical RAM,
+and `maxRamGB` is 0 or at least 18. The bundled Engram alone takes 10.73 GiB, and the server working set
+peaked at 16.53 GiB in the uncapped run. The 18 GiB threshold leaves a margin above that peak.
 
-The installer picks these defaults from the detected GPU memory. If `qwen.config.json` already has these keys,
-the installer keeps your values.
+Other fresh installs use `mmap`, lazy loading, MTP depth 2, one slot and a 512-token microbatch. This includes
+the default 32 GiB Windows setup with its 8 GiB working-set cap. Supplying `-MaxRamGB 0` during a **fresh** install
+allows selection of the resident profile when enough RAM is available.
 
-### RAM tradeoff
-
-Resident loading (`loadMode` none, `lazyMode` off) keeps the bundled Engram in system RAM. In the benchmark the
-server's peak working set was about 16.5 GiB without a RAM cap. The Windows working-set cap (`maxRamGB`) limits how
-much physical RAM the server may hold. The repo default stays 8 GB. With an 8 GB cap, Windows can move mapped
-model pages out of RAM, so part of the resident-loading speed gain can be lost. This combination (tuned profile plus
-an 8 GB cap) was not benchmarked. If you want the full tuned speed and have spare RAM, set `maxRamGB` to 0. If you
-need RAM for other programs, keep 8.
+On reinstall, saved tuning values take precedence. Missing profile settings use the earlier defaults, including
+`mmap`, lazy loading, MTP depth 2, one slot and microbatch 512. The existing RAM cap is retained unless you select
+another value. To opt into the measured settings after an upgrade, edit the corresponding keys and ensure the
+available RAM and cap can support them.
 
 To change these settings: stop the server with `qwen-stop`, edit `qwen.config.json`, then start it with `qwen-start`.
 

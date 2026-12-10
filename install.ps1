@@ -60,8 +60,8 @@
     now (it was 200, then 150). Only 200 W has a measured speed (about 99 tok/s).
 
 .PARAMETER MaxRamGB
-    Hard working-set cap in GB. -1 uses the suggestion (a quarter of system RAM, at most 8,
-    and 0 when RAM is under 16 GB). 0 turns the cap off. 8 GB was measured on the 32 GB test PC.
+    Hard working-set cap in GB. -1 keeps the installed cap or uses the fresh-install suggestion
+    (a quarter of system RAM, at most 8, and 0 when RAM is under 16 GB). 0 turns the cap off.
     This is not a commit limit.
 
 .PARAMETER GpuLayers
@@ -1040,6 +1040,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         'scripts\qwen-codex.ps1',
         'scripts\start-catalog.ps1',
         'scripts\Qwen.Common.ps1',
+        'scripts\Qwen.Workflow.ps1',
         'scripts\catalog-server.py',
         'templates\models.json',
         'templates\tool-config.json',
@@ -1129,8 +1130,10 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     New-Item -ItemType Directory -Path $chosenDir -Force | Out-Null
 
+    . (Join-Path $PSScriptRoot 'scripts\Qwen.Common.ps1')
+    $previous = Get-QwenConfig -InstallDir $chosenDir
     $plan = Get-VramSuggestion -Mib $maxMib
-    $suggestRam = Get-SuggestedRamCapGb -RamGb $ramGb
+    $suggestRam = Get-QwenSetting $previous 'maxRamGB' (Get-SuggestedRamCapGb -RamGb $ramGb)
     $suggestContext = $plan.Context
     $suggestMoe = $plan.CpuMoe
     if ($ContextSize -gt 0) { $suggestContext = $ContextSize }
@@ -1281,6 +1284,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
 
     $python = Find-PythonExecutable
+    $codingWorkflowSupported = $false
     if ([string]::IsNullOrWhiteSpace($python)) {
         Write-Host 'Python 3 was not found on PATH.' -ForegroundColor Yellow
         Write-Host 'The model server can still be installed. The Codex desktop catalog needs Python.'
@@ -1288,6 +1292,11 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         Write-Host 'If typing python opens the Microsoft Store, turn off the python app execution aliases, then run this installer again.'
     } else {
         Write-Host "Python: $python"
+        $versionOK = & $python -c 'import sys; print(int(sys.version_info >= (3, 11)))'
+        $codingWorkflowSupported = ($LASTEXITCODE -eq 0 -and $versionOK -eq '1')
+    }
+    if (!$codingWorkflowSupported) {
+        Write-Warning 'Skipping coding roles and the flagship-code skill. Install Python 3.11 or later and rerun install.ps1 to add them.'
     }
 
     $codexCmd = Get-Command codex -ErrorAction SilentlyContinue
@@ -1398,7 +1407,6 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
             throw "SkipLlamaDownload was set, and $serverExe does not exist."
         }
     } else {
-        . (Join-Path $PSScriptRoot 'scripts\Qwen.Common.ps1')
         if (Test-Path -LiteralPath $serverExe) {
             $live = @(Get-QwenLlamaProcess -ServerPath $serverExe)
             if ($live.Count -gt 0) {
@@ -1551,18 +1559,6 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $chosenDir 'README.md') -Force
     }
 
-    # Tuned runtime profile measured on one RTX 3090 24 GB (Dec 10, 2026): bundled Engram (second model
-    # shard), resident loading (--load-mode none --lazy-mode off), embedded MTP at depth 1, -ub 256.
-    # Only the 24 GB class (20 to under 32 GB of GPU memory) gets it by default. Every other size keeps
-    # the earlier memory-mapped settings; the tuned profile is UNTESTED there.
-    $vramGb = $maxMib / 1024.0
-    $tuned24 = ($vramGb -ge 20 -and $vramGb -lt 32)
-    if ($tuned24) {
-        Write-Host 'Tuned 24 GB profile: bundled Engram, loadMode none, lazyMode off, embedded MTP depth 1, ubatch 256.'
-    } else {
-        Write-Host 'The tuned resident-loading profile was measured only on a 24 GB GPU. This GPU keeps the earlier settings (loadMode mmap, lazyMode on, MTP depth 2, ubatch 512). The tuned profile is UNTESTED here.'
-    }
-
     $settings = [ordered]@{
         version = 2
         installDir = $chosenDir
@@ -1576,26 +1572,9 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         gpuLayers = $gpuLayerCount
         kvCacheType = $kvType
         maxRamGB = $ramCap
-        loadMode = $(if ($tuned24) { 'none' } else { 'mmap' })
-        lazyMode = $(if ($tuned24) { 'off' } else { 'on' })
-        fit = 'off'
         gpuPowerLimitWatts = $watts
         thinking = $thinkingOn
         mtp = $mtpOn
-        mtpDraftMax = $(if ($tuned24) { 1 } else { 2 })
-        specType = 'draft-mtp'
-        engramRelativePath = ''
-        dflashRelativePath = ''
-        vision = $false
-        mmprojRelativePath = Join-Path $modelRoot 'mmproj-BF16.gguf'
-        loraRelativePath = ''
-        parallelSlots = $(if ($tuned24) { 2 } else { 1 })
-        cacheRamMiB = $(if ($ramGb -ge 63) { 8192 } else { 4096 })
-        ctxCheckpoints = 16
-        checkpointMinStep = 2048
-        slotPromptSimilarity = 0.5
-        batchSize = 2048
-        ubatchSize = $(if ($tuned24) { 256 } else { 512 })
         toolMode = $toolModeName
         codexApps = $appsOn
         codexPlugins = $appsOn
@@ -1616,23 +1595,12 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         pythonExe = $python
         psmuxVersion = $PsmuxVersion
     }
+    $freeKiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+    $profileSettings = Get-QwenCodingProfile -Settings $settings -Previous $previous -GpuMiB $maxMib -AvailableRamGB ($freeKiB * 1KB / 1GB) -SystemRamGB $ramGb
+    foreach ($key in $profileSettings.Keys) { $settings[$key] = $profileSettings[$key] }
+    Write-Host "Runtime settings: loadMode=$($settings.loadMode), lazyMode=$($settings.lazyMode), draft depth=$($settings.mtpDraftMax), slots=$($settings.parallelSlots), ubatch=$($settings.ubatchSize), RAM cap=$ramCap GB."
     $settingsPath = Join-Path $chosenDir 'qwen.config.json'
-    if (Test-Path -LiteralPath $settingsPath) {
-        $previous = Read-Utf8File $settingsPath | ConvertFrom-Json
-        foreach ($key in @('specType','mtpDraftMax','engramRelativePath','dflashRelativePath','loadMode','lazyMode','fit',
-                           'vision','mmprojRelativePath','loraRelativePath','parallelSlots','cacheRamMiB',
-                           'ctxCheckpoints','checkpointMinStep','slotPromptSimilarity','batchSize','ubatchSize')) {
-            if (!$previous.PSObject.Properties[$key]) { continue }
-            if ($key -in @('engramRelativePath','dflashRelativePath','vision','mmprojRelativePath','loraRelativePath')) {
-                if (!$previous.PSObject.Properties['modelRelativePath'] -or $previous.modelRelativePath -ne $firstRelative) { continue }
-                if ($key -eq 'engramRelativePath' -and !$previous.$key -and
-                    $firstModel -like '*-00001-of-00002.gguf' -and
-                    !(Test-Path -LiteralPath ($firstModel -replace '-00001-of-00002.gguf$', '-00002-of-00002.gguf'))) { continue }
-            }
-            $settings[$key] = $previous.$key
-        }
-        Backup-UserFile $settingsPath
-    }
+    Backup-UserFile $settingsPath
     Write-Utf8File -Path $settingsPath -Text (($settings | ConvertTo-Json -Depth 8) + "`r`n")
     Write-Host "Wrote $(Join-Path $chosenDir 'qwen.config.json'). Edit that file and restart the server to change settings."
 
@@ -1669,20 +1637,9 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     if ((Test-Path -LiteralPath $profilePath) -and ((Read-Utf8File -Path $profilePath) -ne $profileToml)) {
         Backup-UserFile -Path $profilePath
     }
-    # Install the coding workflow without replacing roles or skills customized by the user.
-    foreach ($relative in @('agents\architect.toml', 'agents\implementer.toml', 'agents\test_oracle.toml',
-                           'agents\critic.toml', 'skills\flagship-code\SKILL.md', 'skills\flagship-code\scripts\read_only.py')) {
-        $target = Join-Path $codexHome $relative
-        if (!(Test-Path -LiteralPath $target)) {
-            Write-Utf8File -Path $target -Text (Read-Utf8File (Join-Path $PSScriptRoot "templates\$relative"))
-        }
-    }
-    $agentsFile = Join-Path $codexHome 'AGENTS.md'
-    $agentsText = Read-Utf8File $agentsFile
-    if (!$agentsText.Contains('<!-- qwen-local-coding:begin -->')) {
-        Backup-UserFile $agentsFile
-        $rules = Read-Utf8File (Join-Path $PSScriptRoot 'templates\AGENTS.qwen.md')
-        Write-Utf8File $agentsFile ($agentsText.TrimEnd() + "`r`n`r`n" + $rules)
+    if ($codingWorkflowSupported) {
+        . (Join-Path $PSScriptRoot 'scripts\Qwen.Workflow.ps1')
+        Install-QwenWorkflow -InstallDir $chosenDir -CodexHome $codexHome -Templates (Join-Path $PSScriptRoot 'templates')
     }
     Write-Utf8File -Path $profilePath -Text $profileToml
     Write-Host "Wrote $profilePath"

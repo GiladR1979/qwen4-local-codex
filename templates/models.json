@@ -25,8 +25,9 @@
       "priority": 1,
       "context_window": 131072,
       "max_context_window": 131072,
-      "auto_compact_token_limit": 110000,
+      "auto_compact_token_limit": 96000,
       "experimental_supported_tools": [],
+      "apply_patch_tool_type": "freeform",
       "input_modalities": ["text"],
       "truncation_policy": {
         "limit": 10000,
@@ -36,7 +37,7 @@
       "supports_search_tool": true,
       "use_responses_lite": false,
       "support_verbosity": false,
-      "base_instructions": "You are a coding assistant working in the current project. Read relevant files before editing. Apply the requested change with the available tools, respect project instructions and approvals, and run the relevant tests. Split large edits into small, complete tool calls. If a tool rejects incomplete arguments, retry in smaller pieces. Report what you verified."
+      "base_instructions": "Read the relevant symbols and call sites with targeted searches. Parallelize independent reads. Reproduce the failure, then use apply_patch for small, complete edits that fix the root cause. Once the next action is clear, run it. If it fails, inspect the actual error before trying again. Verify with the relevant build, typecheck, lint and tests. Report the commands and observed results."
     }
   ]
 }

@@ -6,7 +6,8 @@
 #                              function_call_output that has no call_id ("Cannot determine type of 'item'").
 # SSE streams are passed through chunk by chunk. Rewrites are logged to <install root>/logs/proxy.log.
 # The install root is the parent of this catalog folder, unless INSTALL_ROOT or QWEN_ROOT is set.
-import http.server, socketserver, os, json, http.client, gzip, time, threading, traceback, re, hashlib
+import http.server, socketserver, os, json, http.client, gzip, time, threading, traceback, re, hashlib, tempfile
+from collections import OrderedDict
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 # Parent of catalog/ is the install folder. INSTALL_ROOT or QWEN_ROOT overrides that.
@@ -107,17 +108,18 @@ def _out_to_valid(o, notes):
     notes.append('output->string')
     return _txt(o)
 
-def sanitize_input(items):
+def sanitize_input(items, nsmap=None, search_outputs=None):
     """Return (new_items, notes). Never raises."""
     notes = []
     out = []
     seen_calls = set()   # call_ids of function_calls already emitted
+    wire_names = {identity: wire for wire, identity in (nsmap or {}).items()}
     counter = [0]
     def new_id(prefix):
         counter[0] += 1
         return '%s_proxy_%d' % (prefix, counter[0])
 
-    for it in items:
+    for item_index, it in enumerate(items):
         try:
             if isinstance(it, str):
                 out.append(_msg('user', it)); notes.append('str->user'); continue
@@ -149,6 +151,11 @@ def sanitize_input(items):
                 continue
 
             # --- function calls ---
+            if t == 'custom_tool_call' and it.get('name') == 'apply_patch' and isinstance(it.get('input'), str):
+                cid = it.get('call_id') or it.get('id') or new_id('call')
+                out.append({'type': 'function_call', 'call_id': cid, 'name': 'apply_patch',
+                            'arguments': json.dumps({'patch': it['input']}, ensure_ascii=False)})
+                seen_calls.add(cid); notes.append('custom patch->function_call'); continue
             if t == 'function_call':
                 cid = it.get('call_id') if isinstance(it.get('call_id'), str) and it.get('call_id') else None
                 if not cid:
@@ -160,7 +167,9 @@ def sanitize_input(items):
                     notes.append('function_call:arguments->str')
                 fname = str(it.get('name') or 'unknown')
                 if isinstance(it.get('namespace'), str) and it.get('namespace'):
-                    fname = flat_name(it['namespace'], fname); notes.append('history function_call namespace->flat name')
+                    namespace = it['namespace']
+                    fname = wire_names.get((namespace, fname), fname if namespace == 'functions' else flat_name(namespace, fname))
+                    notes.append('history function_call namespace->flat name')
                 out.append({'type': 'function_call', 'call_id': cid, 'name': fname, 'arguments': args})
                 seen_calls.add(cid); continue
 
@@ -187,7 +196,10 @@ def sanitize_input(items):
                 seen_calls.add(cid); notes.append('tool_search_call->function_call'); continue
             if t == 'tool_search_output':
                 cid = it.get('call_id') if isinstance(it.get('call_id'), str) else None
-                text = tool_search_output_text(it.get('tools') or [])
+                if search_outputs is not None and item_index in search_outputs:
+                    text = search_outputs[item_index]
+                else:
+                    text = tool_search_output_text(it.get('tools') or [], nsmap)
                 if cid and cid in seen_calls:
                     out.append({'type': 'function_call_output', 'call_id': cid, 'output': text})
                 else:
@@ -197,15 +209,15 @@ def sanitize_input(items):
             # --- reasoning ---
             if t == 'reasoning':
                 c = it.get('content')
-                text = None
-                if isinstance(c, list) and c and isinstance(c[0], dict) and isinstance(c[0].get('text'), str):
-                    text = c[0]['text']
-                elif isinstance(it.get('summary'), list) and it['summary'] and isinstance(it['summary'][0], dict) \
-                        and isinstance(it['summary'][0].get('text'), str):
-                    text = it['summary'][0]['text']; notes.append('reasoning:summary->content')
-                if text:
-                    out.append({'type': 'reasoning', 'summary': it['summary'] if isinstance(it.get('summary'), list) else [],
-                                'content': [{'type': 'reasoning_text', 'text': text}]})
+                summary = it.get('summary') or []
+                parts = [{'type': 'reasoning_text', 'text': part['text']} for part in (c or [])
+                         if isinstance(part, dict) and isinstance(part.get('text'), str)]
+                if not parts:
+                    parts = [{'type': 'reasoning_text', 'text': part['text']} for part in summary
+                             if isinstance(part, dict) and isinstance(part.get('text'), str)]
+                    if parts: notes.append('reasoning:summary->content')
+                if parts:
+                    out.append({'type': 'reasoning', 'summary': summary, 'content': parts})
                 else:
                     notes.append('reasoning dropped (no readable text)')
                 continue
@@ -245,6 +257,8 @@ def sanitize_input(items):
 CFG_PATH = os.path.join(ROOT, 'tool-config.json')
 DEFAULT_CFG = {
     'mode': 'search',   # 'search' = Codex-native tool_search (deferred tools); 'triggers' = keyword-loaded namespaces
+    'coding_namespaces': ['functions', 'multi_agent_v1', 'multi_agent_v2', 'mcp__node_repl',
+                          'mcp__serena', 'mcp__context7', 'mcp__ast_grep', 'mcp__github', 'mcp__codex_apps__github'],
     'always': ['multi_agent_v1', 'mcp__cua_repl', 'mcp__node_repl'],
     'keywords': {
         'mcp__codex_apps__gmail': ['gmail', 'email', 'e-mail', 'inbox'],
@@ -277,16 +291,20 @@ def load_cfg():
         except OSError:
             m = (m, None)
         if m != _cfg_cache['mtime']:
-            c = dict(DEFAULT_CFG); c.update(json.load(open(CFG_PATH, encoding='utf-8-sig')))
+            c = dict(DEFAULT_CFG)
+            with open(CFG_PATH, encoding='utf-8-sig') as handle:
+                c.update(json.load(handle))
             try:
                 with open(config_path, encoding='utf-8-sig') as handle:
-                    mode = json.load(handle).get('toolMode')
+                    settings = json.load(handle)
+                mode = settings.get('toolMode')
                 if mode in ('search', 'triggers'):
                     c['mode'] = mode
+                if settings.get('vision') is True and isinstance(settings.get('mmprojRelativePath'), str):
+                    c['vision_projector'] = os.path.join(INSTALL_ROOT, settings['mmprojRelativePath'])
             except Exception:
                 pass
             _cfg_cache.update(mtime=m, cfg=c)
-            threading.Thread(target=sync_profile_catalog, daemon=True).start()
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -338,124 +356,282 @@ SEARCH_HINT = ("\n\nDeferred tools include Codex apps and plugins, for example G
                "computer use. Before saying that a tool, app or integration is not available, call tool_search with a short "
                "query (e.g. 'gmail search emails', 'vercel list projects'). Tools it finds become callable in the next step.")
 SEARCH_SENTINEL = ('\x00tool_search', None)
+PATCH_SENTINEL = ('\x00custom_apply_patch', None)
+CODING_SEARCH_HINT = (' Search for the exact tool or integration, e.g. "serena find_symbol", '
+                      '"context7 query-docs", or "multi_agent_v1 spawn_agent".')
+CONSUMER_APPS = {'gmail', 'google_calendar', 'google_contacts', 'google_drive', 'health',
+                 'pets', 'sites', 'chatgpt_space', 'automations'}
 
-def catalog_bytes(path):
-    """Serve the model catalog with supports_search_tool following tool-config.json 'mode'."""
-    data = open(path, 'rb').read()
+def search_mentions_app(entry, query, keywords):
+    """A broad code-tool search can also return unrelated consumer apps."""
+    name = entry.get('name') or ''
+    for app in CONSUMER_APPS:
+        ns = 'mcp__codex_apps__' + app
+        if name == ns or name.startswith(ns + '__'):
+            terms = [ns, app, app.replace('_', ' '), *keywords.get(ns, [])]
+            return any(re.search(r'(?<![a-z0-9])' + re.escape(term.strip()) + r'(?![a-z0-9])', query, re.I)
+                       for term in terms if term.strip())
+    return True
+
+def patch_function(tool):
+    """Codex 0.175 accepts freeform only. llama.cpp consumes JSON function tools."""
+    return {'type': 'function', 'name': 'apply_patch',
+            'description': (tool.get('description') or 'Apply a patch to workspace files.') +
+                           ' Pass the complete multiline patch in patch. Start with *** Begin Patch, '
+                           'use *** Add File:, *** Update File: or *** Delete File:, and end with *** End Patch.',
+            'parameters': {'type': 'object', 'properties': {'patch': {'type': 'string'}},
+                           'required': ['patch'], 'additionalProperties': False}}
+
+def patch_input(arguments):
+    if not arguments:
+        return ''
     try:
-        want = load_cfg().get('mode', 'search') == 'search'
-        j = json.loads(data)
-        ch = False
-        for m in j.get('models', []) if isinstance(j, dict) else []:
-            if isinstance(m, dict) and m.get('supports_search_tool') != want:
-                m['supports_search_tool'] = want; ch = True
-        if ch: data = json.dumps(j, ensure_ascii=False, indent=2).encode('utf-8')
-    except Exception as e:
-        log('catalog patch failed %r' % (e,))
+        parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
+        if isinstance(parsed, dict) and isinstance(parsed.get('patch'), str):
+            return parsed['patch']
+    except ValueError:
+        pass
+    # Let Codex reject malformed model arguments and return its normal patch error.
+    return '[Invalid apply_patch arguments: expected a JSON object containing a patch string]'
+
+_catalog_lock = threading.Lock()
+
+def update_catalog(path, features):
+    with open(path, 'rb') as handle:
+        data = handle.read()
+    catalog = json.loads(data)
+    changed = False
+    for model in catalog['models']:
+        if model.get('slug') == 'qwen4-35b-a3b' and any(model.get(k) != v for k, v in features.items()):
+            model.update(features)
+            changed = True
+    if changed:
+        data = (json.dumps(catalog, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+        # The CLI opens its catalog independently. Publish one complete JSON document.
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as tmp:
+            tmp_path = tmp.name
+            try:
+                tmp.write(data)
+            except BaseException:
+                tmp.close()
+                os.unlink(tmp_path)
+                raise
+        try:
+            os.replace(tmp_path, path)
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
     return data
 
-def sync_profile_catalog():
-    """The `qwen` CLI profile reads a static catalog file; keep its supports_search_tool in line with mode."""
-    path = os.path.join(INSTALL_ROOT, 'codex', 'qwen4-model.json')
-    try:
-        old = open(path, 'rb').read(); new = catalog_bytes(path)
-        if new != old:
-            open(path, 'wb').write(new); log('synced supports_search_tool in %s' % path)
-    except Exception as e:
-        log('profile catalog sync failed %r' % (e,))
+def sync_catalogs():
+    """The launcher GETs /codex/models before starting the CLI, which reads the static copy."""
+    with _catalog_lock:
+        cfg = load_cfg()
+        projector = cfg.get('vision_projector')
+        modalities = ['text', 'image'] if projector and os.path.isfile(projector) else ['text']
+        features = {'supports_search_tool': cfg.get('mode', 'search') == 'search',
+                    'input_modalities': modalities}
+        data = update_catalog(os.path.join(ROOT, 'models.json'), features)
+        static = os.path.join(INSTALL_ROOT, 'codex', 'qwen4-model.json')
+        if os.path.isfile(static):
+            update_catalog(static, features)
+        return data
 
-def _flat_ns_tools(ns, ns_desc, inner, used, nsmap, cfg, first_prefix=True):
-    built = []
-    for i, x in enumerate(inner):
-        if not (isinstance(x, dict) and x.get('type') == 'function' and x.get('name')):
-            continue
-        if ns in ('functions', '', None):
-            fn = x['name']
-            nsmap[fn] = (None, x['name'])
-        else:
-            fn = flat_name(ns, x['name'], used); nsmap[fn] = (ns, x['name'])
-        used.add(fn)
-        d = (x.get('description') or '')[:cfg['desc_chars']]
-        if i == 0 and first_prefix and ns_desc:
-            d = ns_desc.replace('\n', ' ')[:200] + ' | ' + d
-        built.append({'type': 'function', 'name': fn, 'description': d,
-                      'parameters': _trim_desc(x.get('parameters') or {'type': 'object', 'properties': {}}, cfg['param_desc_chars'])})
-    return built
+def _namespace_functions(entry):
+    """Yield client-side identities in the order supplied by tool_search."""
+    if not isinstance(entry, dict):
+        return
+    if entry.get('type') == 'namespace':
+        namespace = entry.get('name')
+        if namespace == 'functions':
+            namespace = None
+        for tool in entry.get('tools') or []:
+            if isinstance(tool, dict) and tool.get('type') == 'function' and tool.get('name'):
+                yield namespace, tool
+    elif entry.get('type') == 'function' and entry.get('name'):
+        yield None, entry
 
-def tool_search_output_text(tools):
+
+def tool_search_output_text(tools, nsmap=None):
+    names = {identity: wire for wire, identity in (nsmap or {}).items()}
     lines = []
-    for ns in tools:
-        if not isinstance(ns, dict): continue
-        if ns.get('type') == 'namespace':
-            for x in ns.get('tools') or []:
-                if isinstance(x, dict) and x.get('name'):
-                    fn = x['name'] if ns.get('name') in ('functions', '', None) else flat_name(ns.get('name') or '', x['name'])
-                    lines.append('- %s: %s' % (fn, (x.get('description') or '').replace('\n', ' ')[:160]))
-        elif ns.get('name'):
-            lines.append('- %s: %s' % (ns['name'], (ns.get('description') or '').replace('\n', ' ')[:160]))
+    for entry in tools:
+        for namespace, tool in _namespace_functions(entry):
+            identity = namespace, tool['name']
+            if nsmap is not None and identity not in names:
+                continue  # A schema that did not fit the budget is unavailable.
+            wire = names.get(identity) or (flat_name(*identity) if namespace else tool['name'])
+            lines.append('- %s: %s' % (wire, (tool.get('description') or '').replace('\n', ' ')[:160]))
     if not lines:
-        return 'No matching tools found. Try a different query.'
-    return 'Found %d tool(s); they are now available to call:\n' % len(lines) + '\n'.join(lines)
+        return 'No matching tools available. Try a narrower query.'
+    return 'Available tools:\n' + '\n'.join(lines)
 
-def flatten_tools(tools, inp):
-    """Return (new_tools, nsmap {flat_name: (namespace|None, tool_name)}, notes)."""
+
+def flatten_tools(tools, inp, search_outputs=None):
+    """Build a deterministic base prefix, then append discoveries in history order."""
     cfg = load_cfg()
-    text = _user_text(inp); usedns = _used_namespaces(inp)
-    used = {t.get('name') for t in tools if isinstance(t, dict) and t.get('type') == 'function'}
-    out, nsmap, notes = [], {}, []
-    loaded, skipped, total = [], [], 0
+    coding = os.environ.get('QWEN_TOOL_PROFILE', cfg.get('profile')) == 'coding'
+    allowed = set(cfg['coding_namespaces'] if coding else cfg['always'])
+    text, usedns = _user_text(inp), _used_namespaces(inp)
     search_on = any(isinstance(t, dict) and t.get('type') == 'tool_search' for t in tools)
-    for t in tools:
-        if not isinstance(t, dict):
-            out.append(t); continue
+    out, nsmap, notes = [], {}, []
+    identities = set()
+    chars = 2  # JSON list brackets
+    namespace_chars = {}
+
+    def append(tool, identity, namespace=None, core=False):
+        nonlocal chars
+        if identity in identities:
+            return
+        size = len(json.dumps(tool, ensure_ascii=False)) + (2 if out else 0)
+        if not core and (chars + size > cfg['max_total_chars'] or
+                         namespace_chars.get(namespace, 0) + size > cfg['max_namespace_chars']):
+            notes.append('dropped over-budget tool ' + tool['name'])
+            return
+        chars += size
+        namespace_chars[namespace] = namespace_chars.get(namespace, 0) + size
+        identities.add(identity)
+        nsmap[tool['name']] = identity
+        out.append(tool)
+
+    def expose(entry, discovered=False):
+        functions = _namespace_functions(entry)
+        if not discovered:
+            functions = sorted(functions, key=lambda pair: pair[1]['name'])
+        ns_desc = (entry.get('description') or '').replace('\n', ' ')[:200]
+        for i, (namespace, tool) in enumerate(functions):
+            name = tool['name']
+            identity = namespace, name
+            if identity in identities:
+                continue
+            if namespace:
+                wire = flat_name(namespace, name, nsmap)
+            else:
+                wire = name
+            if namespace is None and name == 'apply_patch':
+                built = dict(tool)  # Retain the native function's patch parameter schema.
+            else:
+                desc = (tool.get('description') or '')[:cfg['desc_chars']]
+                if i == 0 and ns_desc and entry.get('type') == 'namespace':
+                    desc = ns_desc + ' | ' + desc
+                built = {'type': 'function', 'name': wire, 'description': desc,
+                         'parameters': _trim_desc(tool.get('parameters') or {'type': 'object', 'properties': {}},
+                                                  cfg['param_desc_chars'])}
+                if 'strict' in tool:
+                    built['strict'] = tool['strict']
+            append(built, identity, namespace, core=namespace is None and name == 'apply_patch')
+
+    def sort_key(tool):
+        return tool.get('name') or tool.get('type') or ''
+
+    valid = [t for t in tools if isinstance(t, dict)]
+    if len(valid) < len(tools):
+        notes.append('dropped malformed tool')
+    for t in sorted(valid, key=sort_key):
         ty = t.get('type')
-        if ty == 'function':
-            out.append(t)
+        if ty == 'apply_patch' or (ty == 'custom' and t.get('name') == 'apply_patch'):
+            append(patch_function(t), PATCH_SENTINEL, core=True)
+        elif ty == 'function' and t.get('name'):
+            name = t['name']
+            # Older clients may send MCP functions already flattened.
+            if coding and search_on and name.startswith('mcp__') and not any(
+                    name.startswith(ns + '__') for ns in allowed):
+                notes.append('deferred coding-profile tool ' + name)
+                continue
+            append(t, (None, name), core=True)
         elif ty == 'tool_search':
-            desc = (t.get('description') or 'Search for deferred tools.') + SEARCH_HINT
-            out.append({'type': 'function', 'name': 'tool_search', 'description': desc,
-                        'parameters': t.get('parameters') or {'type': 'object', 'properties': {'query': {'type': 'string'}, 'limit': {'type': 'number'}}, 'required': ['query']}})
-            nsmap['tool_search'] = SEARCH_SENTINEL; used.add('tool_search')
-            notes.append('tool_search exposed as function')
-        elif ty == 'namespace':
-            ns = t.get('name') or ''
-            inner = t.get('tools') or []
-            # Codex chose to send this namespace directly: in search mode always expose it.
-            include = search_on or (ns in cfg['always'] or ns in usedns or
-                                    any(k in text for k in cfg['keywords'].get(ns, [])))
-            tmpmap = {}
-            built = _flat_ns_tools(ns, t.get('description'), inner, used, tmpmap, cfg)
-            nsmap.update(tmpmap)
-            if not include:
-                skipped.append(ns); continue
-            size = len(json.dumps(built, ensure_ascii=False))
-            if size > cfg['max_namespace_chars']:
-                notes.append('namespace %s too large (%d chars), not exposed' % (ns, size)); continue
-            if total + size > cfg['max_total_chars']:
-                notes.append('namespace %s over total tool budget, not exposed' % ns); continue
-            total += size; out.extend(built); loaded.append('%s(%d)' % (ns, len(built)))
+            desc = (t.get('description') or 'Search for deferred tools.') + (CODING_SEARCH_HINT if coding else SEARCH_HINT)
+            params = t.get('parameters') or {'type': 'object', 'properties': {'query': {'type': 'string'},
+                                             'limit': {'type': 'number'}}, 'required': ['query']}
+            append({'type': 'function', 'name': 'tool_search', 'description': desc, 'parameters': params},
+                   SEARCH_SENTINEL, core=True)
+        elif ty != 'namespace':
+            notes.append('dropped unsupported tool ' + str(t.get('name') or ty))
+
+    for entry in sorted((t for t in valid if t.get('type') == 'namespace'), key=sort_key):
+        ns = entry.get('name') or ''
+        include = ns == 'functions' or ns in allowed
+        if not coding:
+            include = include or search_on
+        if not search_on:
+            include = include or ns in usedns or any(k in text for k in cfg['keywords'].get(ns, []))
+        if include:
+            expose(entry)
         else:
-            notes.append('dropped unsupported tool type %s%s' % (ty, ' (%s)' % t.get('name') if t.get('name') else ''))
-    # Tools found by earlier tool_search calls in this chat (Codex keeps tool_search_output in history).
-    found = 0
-    for it in inp if isinstance(inp, list) else []:
-        if isinstance(it, dict) and it.get('type') == 'tool_search_output':
-            for ns in it.get('tools') or []:
-                if not isinstance(ns, dict): continue
-                if ns.get('type') == 'namespace':
-                    nsn = ns.get('name') or ''
-                    inner = [x for x in (ns.get('tools') or []) if isinstance(x, dict) and
-                             (x['name'] if nsn in ('functions', '') else flat_name(nsn, x.get('name') or '')) not in used]
-                    built = _flat_ns_tools(nsn, ns.get('description'), inner, used, nsmap, cfg)
-                elif ns.get('type') == 'function' and ns.get('name') and ns['name'] not in used:
-                    built = _flat_ns_tools('functions', None, [ns], used, nsmap, cfg)
-                else:
-                    built = []
-                out.extend(built); found += len(built)
-    if found: notes.append('%d tool(s) loaded from earlier tool_search results' % found)
-    if loaded: notes.append('namespaces exposed: ' + ', '.join(loaded) + ' ~%d chars' % total)
-    if skipped: notes.append('%d namespaces not loaded (no trigger)' % len(skipped))
+            notes.append('deferred namespace ' + ns)
+
+    queries = {}
+    for item_index, item in enumerate(inp if isinstance(inp, list) else []):
+        if not isinstance(item, dict):
+            continue
+        if coding and item.get('type') == 'tool_search_call':
+            args = item.get('arguments')
+            if isinstance(args, str):
+                try: args = json.loads(args)
+                except ValueError: args = None
+            if isinstance(args, dict) and isinstance(args.get('query'), str) and item.get('call_id'):
+                queries[item['call_id']] = args['query']
+        if item.get('type') == 'tool_search_output':
+            query = queries.get(item.get('call_id'))
+            entries = []
+            for entry in item.get('tools') or []:
+                if isinstance(entry, dict):
+                    if query is not None and not search_mentions_app(entry, query, cfg['keywords']):
+                        notes.append('deferred unrelated search result ' + entry['name'])
+                        continue
+                    expose(entry, discovered=True)
+                    entries.append(entry)
+            if search_outputs is not None:
+                search_outputs[item_index] = tool_search_output_text(entries, nsmap)
     return out, nsmap, notes
+
+
+_tool_orders = OrderedDict()
+_tool_order_lock = threading.Lock()
+
+def order_session_tools(tools, session):
+    """Keep existing tool definitions in place when Codex advertises additional tools."""
+    if not isinstance(session, str) or not session or len(session) > 512 or not tools:
+        return tools
+    with _tool_order_lock:
+        prior = _tool_orders.pop(session, ())
+        available = {tool['name']: tool for tool in tools}
+        result = [available.pop(name) for name in prior if name in available]
+        result.extend(available.values())
+        _tool_orders[session] = tuple(tool['name'] for tool in result)
+        if len(_tool_orders) > 256:
+            _tool_orders.popitem(last=False)
+        return result
+
+
+def compact_request(payload):
+    """Summarize readable history via llama-server's local Responses endpoint."""
+    items = payload.get('input')
+    if isinstance(items, str):
+        items = [_msg('user', items)]
+    if not isinstance(items, list):
+        raise ValueError('compaction requires an input string or array')
+    items, _ = sanitize_input(items)
+    items = [item for item in items if item.get('type') != 'reasoning']
+    items.append(_msg('user', 'Write a concise handoff for the next turn. Preserve the objective, '
+                      'requirements, file paths, commands, test results, decisions and remaining work. '
+                      'Only summarize the preceding conversation.'))
+    result = {'model': payload['model'], 'input': items, 'stream': False,
+              'max_output_tokens': payload.get('max_output_tokens') or 4096}
+    if payload.get('instructions'):
+        result['instructions'] = payload['instructions']
+    return result
+
+def compact_result(payload):
+    messages = [item for item in payload.get('output', []) if item.get('type') == 'message'
+                and item.get('role') == 'assistant' and any(
+                    part.get('type') == 'output_text' and (part.get('text') or '').strip()
+                    for part in item.get('content', []))]
+    if payload.get('status') != 'completed' or not messages:
+        raise ValueError('upstream did not finish a compaction summary')
+    result = {key: payload[key] for key in ('id', 'created_at', 'usage') if key in payload}
+    return dict(result, object='response.compaction', output=messages)
+
 
 def map_back(o, nsmap, ctx=None):
     """Rewrite model output items back to what Codex expects:
@@ -464,7 +640,12 @@ def map_back(o, nsmap, ctx=None):
     if isinstance(o, dict):
         if o.get('type') == 'function_call' and isinstance(o.get('name'), str) and o['name'] in nsmap and not o.get('namespace'):
             ns, nm = nsmap[o['name']]
-            if (ns, nm) == SEARCH_SENTINEL:
+            if (ns, nm) == PATCH_SENTINEL:
+                o['type'] = 'custom_tool_call'
+                o['input'] = patch_input(o.pop('arguments', ''))
+                if ctx is not None and o.get('id'):
+                    ctx.setdefault('patch_ids', set()).add(o['id'])
+            elif (ns, nm) == SEARCH_SENTINEL:
                 a = o.get('arguments')
                 try:
                     args = json.loads(a) if isinstance(a, str) and a.strip() else (a if isinstance(a, dict) else {})
@@ -479,6 +660,8 @@ def map_back(o, nsmap, ctx=None):
                     if ctx is not None: ctx.setdefault('search_ids', set()).add(o['id'])
                 o.clear(); o.update(new)
             else:
+                if ns is None and o['name'] == nm:
+                    return False
                 o['name'] = nm
                 if ns: o['namespace'] = ns
             return True
@@ -500,6 +683,18 @@ def rewrite_sse_event(ev, nsmap, ctx):
             except Exception:
                 continue
             ty = o.get('type', '') if isinstance(o, dict) else ''
+            if ty.startswith('response.function_call_arguments') and o.get('item_id') in ctx.get('patch_ids', ()):
+                if ty == 'response.function_call_arguments.delta':
+                    return None  # JSON escapes may be split across deltas.
+                if ty == 'response.function_call_arguments.done':
+                    o['type'] = 'response.custom_tool_call_input.done'
+                    o['input'] = patch_input(o.pop('arguments', ''))
+                    lines[i] = b'data: ' + json.dumps(o, ensure_ascii=False).encode('utf-8')
+                    for k, line in enumerate(lines):
+                        if line.startswith(b'event:'):
+                            lines[k] = b'event: response.custom_tool_call_input.done'
+                    changed = True
+                    continue
             if ty.startswith('response.function_call_arguments') and o.get('item_id') in ctx.get('search_ids', ()):
                 return None   # argument deltas of a tool_search call: Codex gets the final tool_search_call item
             if map_back(o, nsmap, ctx):
@@ -522,7 +717,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split('?')[0].rstrip('/')
         if p in ('/codex/models', '/models'):
-            return self._send_plain(200, catalog_bytes(os.path.join(ROOT, 'models.json')))
+            return self._send_plain(200, sync_catalogs())
         if self.path.startswith('/v1/'):
             return self._proxy()
         self._send_plain(404)
@@ -535,13 +730,29 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def _proxy(self):
         up = None
+        started = time.monotonic()
+        turn = self.command == 'POST' and self.path.split('?')[0].rstrip('/') == '/v1/responses'
+        compact = self.command == 'POST' and self.path.split('?')[0].rstrip('/') == '/v1/responses/compact'
+        tool_count = input_count = dropped = deferred = patch_tools = None
+        sanitized = False
+        status = 502
         try:
             n = int(self.headers.get('Content-Length') or 0)
             body = self.rfile.read(n) if n else b''
             path = self.path
-            rewrote = None
+            rewrote = False
             nsmap = {}
-            if self.command == 'POST' and path.split('?')[0].rstrip('/') == '/v1/responses' and body:
+            if compact:
+                encoding = (self.headers.get('Content-Encoding') or 'identity').lower()
+                if encoding not in ('identity', 'gzip'):
+                    return self._send_plain(415, b'{"error":{"message":"unsupported compaction encoding"}}')
+                try:
+                    payload = json.loads(gzip.decompress(body) if encoding == 'gzip' else body)
+                    body = json.dumps(compact_request(payload), ensure_ascii=False).encode('utf-8')
+                except (AttributeError, OSError, EOFError, KeyError, TypeError, ValueError):
+                    return self._send_plain(400, b'{"error":{"message":"invalid compaction request"}}')
+                path, rewrote = '/v1/responses', True
+            if turn and body:
                 raw = body
                 enc = (self.headers.get('Content-Encoding') or '').lower()
                 try:
@@ -554,35 +765,48 @@ class H(http.server.BaseHTTPRequestHandler):
                         j = json.loads(raw)
                         if os.path.exists(os.path.join(INSTALL_ROOT, 'logs', 'dump-tools.flag')):
                             open(os.path.join(INSTALL_ROOT, 'logs', 'dump-request.json'), 'w', encoding='utf-8').write(json.dumps(j, ensure_ascii=False, indent=1))
-                        notes = []
+                        tool_count = dropped = deferred = patch_tools = 0
+                        items = j.get('input')
+                        search_outputs = {}
+                        input_count = len(items) if isinstance(items, list) else int(isinstance(items, str))
                         if isinstance(j.get('tools'), list):
-                            try:
-                                t2, nsmap, tn = flatten_tools(j['tools'], j.get('input'))
-                                if tn or t2 != j['tools']:
-                                    j['tools'] = t2; notes += tn
-                            except Exception as e:
-                                log('flatten_tools failed: %r %s' % (e, traceback.format_exc()[-300:]))
-                        if isinstance(j.get('input'), list):
-                            new, n2 = sanitize_input(j['input'])
-                            if n2:
-                                j['input'] = new; notes += n2
-                        if notes:
+                            t2, nsmap, notes = flatten_tools(j['tools'], items, search_outputs)
+                            session = (self.headers.get('session_id') or self.headers.get('x-codex-session-id')
+                                       or j.get('prompt_cache_key'))
+                            t2 = order_session_tools(t2, session)
+                            rewrote = t2 != j['tools']
+                            j['tools'] = t2
+                            tool_count = len(t2)
+                            dropped = sum(n.startswith('dropped') for n in notes)
+                            deferred = sum(n.startswith('deferred') for n in notes)
+                            patch_tools = sum(t.get('name') == 'apply_patch' for t in t2)
+                        if isinstance(items, list):
+                            new, notes = sanitize_input(items, nsmap, search_outputs)
+                            sanitized = bool(notes) or new != items
+                            j['input'] = new
+                        if rewrote or sanitized:
                             body = json.dumps(j, ensure_ascii=False).encode('utf-8')
-                            rewrote = notes
-                            log('REWRITE %s items=%d: %s' % (path, len(j.get('input') or []), '; '.join(sorted(set(notes)))))
+                            rewrote = True
                     except Exception as e:
                         log('sanitize skipped (%r)' % (e,))
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP and not (rewrote is not None and k.lower() == 'content-encoding')}
+                        rewrote = False
+                        nsmap = {}
+                        tool_count = input_count = dropped = deferred = patch_tools = None
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP and not (rewrote and k.lower() == 'content-encoding')}
             headers['Content-Length'] = str(len(body))
             up = http.client.HTTPConnection(UP_HOST, llama_port(), timeout=10)
             up.connect()
             up.sock.settimeout(1800)
             up.request(self.command, path, body=body if body else None, headers=headers)
             r = up.getresponse()
+            status = r.status
             if r.status >= 400:
                 log('UPSTREAM %d for %s %s' % (r.status, self.command, path))
             ctype = (r.getheader('Content-Type') or '').lower()
             mode = 'pass'
+            if compact and status == 200:
+                data = json.dumps(compact_result(json.loads(r.read())), ensure_ascii=False).encode('utf-8')
+                return self._send_plain(200, data)
             if nsmap and r.status == 200 and self.command == 'POST':
                 if 'text/event-stream' in ctype: mode = 'sse'
                 elif 'json' in ctype: mode = 'json'
@@ -646,11 +870,19 @@ class H(http.server.BaseHTTPRequestHandler):
             if up is not None:
                 try: up.close()
                 except Exception: pass
+            if turn:
+                log('turn /v1/responses tools=%s input_items=%s status=%d elapsed_ms=%d dropped=%s '
+                    'deferred=%s sanitized=%d apply_patch=%s' %
+                    (tool_count, input_count, status, (time.monotonic() - started) * 1000,
+                     dropped, deferred, sanitized, patch_tools))
+            if compact:
+                log('compact /v1/responses/compact upstream_status=%d elapsed_ms=%d' %
+                    (status, (time.monotonic() - started) * 1000))
 
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True; allow_reuse_address = True
 
 if __name__ == '__main__':
-    log('proxy start'); load_cfg(); sync_profile_catalog()
+    log('proxy start'); sync_catalogs()
     S(('127.0.0.1', int(os.environ.get('QWEN_PROXY_PORT', '8091'))), H).serve_forever()
 

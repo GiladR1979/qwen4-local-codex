@@ -30,7 +30,7 @@
     NonInteractive with -1 uses 0.
 
 .PARAMETER LlamaCppVersion
-    llama.cpp release tag. Default b13098, the tested build.
+    llama.cpp release tag. Default b13145, the tested build.
 
 .PARAMETER CudaVersion
     CUDA package to download. Default 12.4, the tested package.
@@ -151,7 +151,7 @@
     powershell -ExecutionPolicy Bypass -File .\install.ps1 -NonInteractive -InstallDir C:\Qwen -ContextSize 131072 -CpuMoe 0 -GpuPowerLimitWatts 0
 
 .NOTES
-    Tested upstream setup: Windows 11, RTX 3090 24 GB, 32 GB RAM, llama.cpp b13098
+    Tested upstream setup: Windows 11, RTX 3090 24 GB, 32 GB RAM, llama.cpp b13145
     CUDA 12.4, Unsloth UD-IQ4_XS, Codex CLI 0.175, Codex Store app 26.1201.x.
     Run this from an Administrator PowerShell. It does not use WSL.
 #>
@@ -166,7 +166,7 @@ param(
     [int]$CatalogPort = 8091,
     [int]$ContextSize = 0,
     [int]$CpuMoe = -1,
-    [string]$LlamaCppVersion = 'b13098',
+    [string]$LlamaCppVersion = 'b13145',
     [string]$CudaVersion = '12.4',
     [string]$LlamaCppRepo = 'ggml-org/llama.cpp',
     [string]$ModelRepo = 'unsloth/Qwen4-35B-A3B-GGUF',
@@ -368,11 +368,9 @@ function Expand-TemplateFile {
 
 function Get-AutoCompactLimit {
     param([Parameter(Mandatory = $true)][int]$Context)
-    if ($Context -eq 131072) { return 110000 }
-    $limit = $Context - 21072
-    if ($limit -lt 4096) { $limit = $Context - 1024 }
-    if ($limit -lt 1024) { $limit = 1024 }
-    return [int]$limit
+    if ($Context -eq 131072) { return 96000 }
+    if ($Context -eq 65536) { return 49000 }
+    return [int][math]::Floor($Context * 0.75)
 }
 
 function New-QwenApiKey {
@@ -1023,7 +1021,7 @@ function Invoke-Main {
     }
     Write-Host 'Qwen4 local Codex installer' -ForegroundColor Green
     Write-Host 'Tested setup behind this repo: Windows 11, RTX 3090 24 GB, 32 GB RAM,'
-    Write-Host 'llama.cpp b13098 CUDA 12.4, Unsloth UD-IQ4_XS, Codex CLI 0.175.'
+    Write-Host 'llama.cpp b13145 CUDA 12.4, Unsloth UD-IQ4_XS, Codex CLI 0.175.'
     Write-Host 'The installer asks where to put the files (default C:\Qwen), downloads the'
     Write-Host 'server and the model (about 32 GB), and wires Codex on this PC.'
     Write-Host 'It does not use WSL. It does not change your default Codex model.'
@@ -1207,7 +1205,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     }
     $compact = Get-AutoCompactLimit -Context $context
     if ($context -ne 131072) {
-        Write-Host "Auto-compact token limit will be $compact. Only 110000 at context 131072 was tested. Other sizes keep the same 21072-token gap and were not measured."
+        Write-Host "Auto-compact token limit will be $compact. This leaves roughly one quarter of the window free."
     }
     if (@(0, 8, 16, 24, 41) -notcontains $moe) {
         Write-Host "$moe was not one of the measured --n-cpu-moe values (0, 8, 16, 24, or all 41 layers)."
@@ -1553,6 +1551,18 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $chosenDir 'README.md') -Force
     }
 
+    # Tuned runtime profile measured on one RTX 3090 24 GB (Dec 10, 2026): bundled Engram (second model
+    # shard), resident loading (--load-mode none --lazy-mode off), embedded MTP at depth 1, -ub 256.
+    # Only the 24 GB class (20 to under 32 GB of GPU memory) gets it by default. Every other size keeps
+    # the earlier memory-mapped settings; the tuned profile is UNTESTED there.
+    $vramGb = $maxMib / 1024.0
+    $tuned24 = ($vramGb -ge 20 -and $vramGb -lt 32)
+    if ($tuned24) {
+        Write-Host 'Tuned 24 GB profile: bundled Engram, loadMode none, lazyMode off, embedded MTP depth 1, ubatch 256.'
+    } else {
+        Write-Host 'The tuned resident-loading profile was measured only on a 24 GB GPU. This GPU keeps the earlier settings (loadMode mmap, lazyMode on, MTP depth 2, ubatch 512). The tuned profile is UNTESTED here.'
+    }
+
     $settings = [ordered]@{
         version = 2
         installDir = $chosenDir
@@ -1566,10 +1576,26 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         gpuLayers = $gpuLayerCount
         kvCacheType = $kvType
         maxRamGB = $ramCap
+        loadMode = $(if ($tuned24) { 'none' } else { 'mmap' })
+        lazyMode = $(if ($tuned24) { 'off' } else { 'on' })
+        fit = 'off'
         gpuPowerLimitWatts = $watts
         thinking = $thinkingOn
         mtp = $mtpOn
-        mtpDraftMax = 2
+        mtpDraftMax = $(if ($tuned24) { 1 } else { 2 })
+        specType = 'draft-mtp'
+        engramRelativePath = ''
+        dflashRelativePath = ''
+        vision = $false
+        mmprojRelativePath = Join-Path $modelRoot 'mmproj-BF16.gguf'
+        loraRelativePath = ''
+        parallelSlots = $(if ($tuned24) { 2 } else { 1 })
+        cacheRamMiB = $(if ($ramGb -ge 63) { 8192 } else { 4096 })
+        ctxCheckpoints = 16
+        checkpointMinStep = 2048
+        slotPromptSimilarity = 0.5
+        batchSize = 2048
+        ubatchSize = $(if ($tuned24) { 256 } else { 512 })
         toolMode = $toolModeName
         codexApps = $appsOn
         codexPlugins = $appsOn
@@ -1590,7 +1616,24 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         pythonExe = $python
         psmuxVersion = $PsmuxVersion
     }
-    Write-Utf8File -Path (Join-Path $chosenDir 'qwen.config.json') -Text (($settings | ConvertTo-Json -Depth 8) + "`r`n")
+    $settingsPath = Join-Path $chosenDir 'qwen.config.json'
+    if (Test-Path -LiteralPath $settingsPath) {
+        $previous = Read-Utf8File $settingsPath | ConvertFrom-Json
+        foreach ($key in @('specType','mtpDraftMax','engramRelativePath','dflashRelativePath','loadMode','lazyMode','fit',
+                           'vision','mmprojRelativePath','loraRelativePath','parallelSlots','cacheRamMiB',
+                           'ctxCheckpoints','checkpointMinStep','slotPromptSimilarity','batchSize','ubatchSize')) {
+            if (!$previous.PSObject.Properties[$key]) { continue }
+            if ($key -in @('engramRelativePath','dflashRelativePath','vision','mmprojRelativePath','loraRelativePath')) {
+                if (!$previous.PSObject.Properties['modelRelativePath'] -or $previous.modelRelativePath -ne $firstRelative) { continue }
+                if ($key -eq 'engramRelativePath' -and !$previous.$key -and
+                    $firstModel -like '*-00001-of-00002.gguf' -and
+                    !(Test-Path -LiteralPath ($firstModel -replace '-00001-of-00002.gguf$', '-00002-of-00002.gguf'))) { continue }
+            }
+            $settings[$key] = $previous.$key
+        }
+        Backup-UserFile $settingsPath
+    }
+    Write-Utf8File -Path $settingsPath -Text (($settings | ConvertTo-Json -Depth 8) + "`r`n")
     Write-Host "Wrote $(Join-Path $chosenDir 'qwen.config.json'). Edit that file and restart the server to change settings."
 
     $modelJson = Read-Utf8File -Path (Join-Path $PSScriptRoot 'templates\models.json')
@@ -1614,7 +1657,7 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
         '__COMPACT__' = "$compact"
         '__APPS__' = $appsFlag
         '__PLUGINS__' = $appsFlag
-        '__EFFORT__' = 'xhigh'
+        '__EFFORT__' = 'high'
     }
     $codexHome = Join-Path $env:USERPROFILE '.codex'
     if (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
@@ -1625,6 +1668,21 @@ Close this window. Open the Start menu, type PowerShell, choose Run as administr
     $profilePath = Join-Path $codexHome 'qwen-local.config.toml'
     if ((Test-Path -LiteralPath $profilePath) -and ((Read-Utf8File -Path $profilePath) -ne $profileToml)) {
         Backup-UserFile -Path $profilePath
+    }
+    # Install the coding workflow without replacing roles or skills customized by the user.
+    foreach ($relative in @('agents\architect.toml', 'agents\implementer.toml', 'agents\test_oracle.toml',
+                           'agents\critic.toml', 'skills\flagship-code\SKILL.md', 'skills\flagship-code\scripts\read_only.py')) {
+        $target = Join-Path $codexHome $relative
+        if (!(Test-Path -LiteralPath $target)) {
+            Write-Utf8File -Path $target -Text (Read-Utf8File (Join-Path $PSScriptRoot "templates\$relative"))
+        }
+    }
+    $agentsFile = Join-Path $codexHome 'AGENTS.md'
+    $agentsText = Read-Utf8File $agentsFile
+    if (!$agentsText.Contains('<!-- qwen-local-coding:begin -->')) {
+        Backup-UserFile $agentsFile
+        $rules = Read-Utf8File (Join-Path $PSScriptRoot 'templates\AGENTS.qwen.md')
+        Write-Utf8File $agentsFile ($agentsText.TrimEnd() + "`r`n`r`n" + $rules)
     }
     Write-Utf8File -Path $profilePath -Text $profileToml
     Write-Host "Wrote $profilePath"

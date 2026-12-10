@@ -11,13 +11,31 @@ class Program {
     static void Main(string[] args) { foreach (string arg in args) Console.WriteLine(arg); }
 }
 '@
-    $model = Join-Path $install 'local model.gguf'
+    $model = Join-Path $install 'local model-00001-of-00002.gguf'
+    $engram = Join-Path $install 'separate engram.gguf_file'
+    $draft = Join-Path $install 'draft.gguf'
+    $projector = Join-Path $install 'vision.gguf'
+    $adapter = Join-Path $install 'adapter.gguf'
+    foreach ($asset in $engram, $draft, $projector, $adapter) {
+        Set-Content -LiteralPath $asset -Value 'GGUF'
+    }
     $keyFile = Join-Path $install 'api-key.txt'
     Set-Content -LiteralPath $model -Value 'GGUF'
     Set-Content -LiteralPath $keyFile -Value 'test-only'
     @{
         modelRelativePath = $model
+        engramRelativePath = (Split-Path -Leaf $engram)
+        specType = 'draft-dflash2'
+        dflashRelativePath = $draft
+        vision = $true
+        mmprojRelativePath = $projector
+        loraRelativePath = $adapter
+        cacheRamMiB = 0
         maxRamGB = 0
+        loadMode = 'none'
+        lazyMode = 'off'
+        fit = 'off'
+        parallelSlots = 2
         cpuMoe = 8
         sampling = @{ thinking = @{ presencePenalty = 1 } }
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $install 'qwen.config.json')
@@ -34,6 +52,16 @@ class Program {
     foreach ($entry in @{
         '-m' = $model
         '--api-key-file' = $keyFile
+        '--ple' = $engram
+        '-md' = $draft
+        '--spec-type' = 'draft-dflash2'
+        '--load-mode' = 'none'
+        '--lazy-mode' = 'off'
+        '--fit' = 'off'
+        '--mmproj' = $projector
+        '--lora' = $adapter
+        '-np' = '2'
+        '--cache-ram' = '0'
         '--n-cpu-moe' = '8'
         '--presence-penalty' = '1'
     }.GetEnumerator()) {

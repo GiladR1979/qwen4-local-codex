@@ -5,24 +5,39 @@
   "port": 8090,
   "catalogPort": 8091,
   "contextSize": 131072,
-  "autoCompactTokenLimit": 110000,
+  "autoCompactTokenLimit": 96000,
   "bindHost": "127.0.0.1",
   "cpuMoe": 0,
   "gpuLayers": 99,
   "kvCacheType": "q8_0",
   "maxRamGB": 8,
+  "loadMode": "none",
+  "lazyMode": "off",
+  "fit": "off",
   "gpuPowerLimitWatts": 0,
   "thinking": true,
   "mtp": true,
-  "mtpDraftMax": 2,
+  "mtpDraftMax": 1,
   "toolMode": "search",
   "codexApps": true,
   "codexPlugins": true,
   "logonTasks": true,
   "codexAppProvider": true,
   "sampling": {
-    "thinking": { "temp": 1.0, "topP": 0.95, "topK": 20, "minP": 0, "presencePenalty": 0 },
-    "noThink": { "temp": 0.7, "topP": 0.8, "topK": 20, "minP": 0, "presencePenalty": 1.5 }
+    "thinking": {
+      "temp": 1.0,
+      "topP": 0.95,
+      "topK": 20,
+      "minP": 0,
+      "presencePenalty": 0
+    },
+    "noThink": {
+      "temp": 0.7,
+      "topP": 0.8,
+      "topK": 20,
+      "minP": 0,
+      "presencePenalty": 1.5
+    }
   },
   "modelAlias": "qwen4-35b-a3b",
   "modelRelativePath": "models\\Qwen4-35B-A3B-GGUF\\UD-IQ4_XS\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
@@ -30,5 +45,18 @@
   "quant": "UD-IQ4_XS",
   "remoteAccess": false,
   "sessionStartDir": "C:\\Users\\You",
-  "pythonExe": "C:\\Path\\To\\python.exe"
+  "pythonExe": "C:\\Path\\To\\python.exe",
+  "parallelSlots": 2,
+  "cacheRamMiB": 4096,
+  "ctxCheckpoints": 16,
+  "checkpointMinStep": 2048,
+  "slotPromptSimilarity": 0.5,
+  "batchSize": 2048,
+  "ubatchSize": 256,
+  "engramRelativePath": "",
+  "specType": "draft-mtp",
+  "dflashRelativePath": "",
+  "vision": false,
+  "mmprojRelativePath": "models\\Qwen4-35B-A3B-GGUF\\mmproj-BF16.gguf",
+  "loraRelativePath": ""
 }

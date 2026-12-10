@@ -2,6 +2,69 @@
 
 The recorded tests used Windows 11, an RTX 3090 with 24 GB of GPU memory, and 32 GB of system RAM. The model was `UD-IQ4_XS` with llama.cpp `b13098` and CUDA 12.4.
 
+## Tuned 24 GB profile (December 10, 2026)
+
+A benchmark on one RTX 3090 24 GB with llama.cpp `b13145` compared several loading and speculative-decoding settings.
+The winner keeps the Engram that is bundled in the second model shard (IQ4_NL), loads it into RAM instead of
+memory-mapping it, and uses the embedded MTP head with one draft token and a 256-token microbatch:
+
+```text
+--load-mode none --lazy-mode off --fit off --spec-type draft-mtp --spec-draft-n-max 1 -ub 256
+```
+
+| Measured on the RTX 3090 24 GB | Before (external Q8 Engram, DFlash2 draft) | Tuned |
+| --- | ---: | ---: |
+| Single-stream decode, median of 6 | 91.32 tok/s | 110.83 tok/s (+21.4%) |
+| Two-stream aggregate, median of 6 pairs | 123.66 tok/s | 146.34 tok/s (+18.3%) |
+| Warm second-turn time to first token | 359 ms | 236 ms (-34.2%) |
+| Cold time to first token, 130,585-token prompt | 72.8 s | 97.0 s |
+| Retrieval codes found in that prompt | 3/3 | 3/3 |
+| Peak GPU memory, including the desktop | 23,462 MiB | 23,387 MiB |
+
+The tradeoff is a slower first read of a very large cold prompt. Interactive coding and warm turns are faster.
+Retrieval still found all three codes. Broader coding-quality differences between Engram quantizations were not measured.
+
+### Settings in qwen.config.json
+
+| Key | Tuned 24 GB value | llama-server flag | Meaning |
+| --- | --- | --- | --- |
+| `engramRelativePath` | `""` (empty) | none | Empty uses the Engram bundled in the second model shard (IQ4_NL for `UD-IQ4_XS`). A path to a separate Engram file (for example a Q8_0 or Q5_1 `engram/*.gguf_file`) loads that file with `--ple` instead. The separate Q8_0 Engram is 20.27 GiB and did not fit in RAM at preflight on the 32 GB test PC. |
+| `loadMode` | `"none"` | `--load-mode none` | `none` reads the model into memory instead of memory-mapping it. `mmap` (the earlier setting) maps the file and lets Windows page it. |
+| `lazyMode` | `"off"` | `--lazy-mode off` | `off` loads lazily-read tensors such as the Engram up front. `on` reads them on demand. |
+| `fit` | `"off"` | `--fit off` | Keeps llama.cpp from changing unset arguments to fit device memory. |
+| `specType` | `"draft-mtp"` | `--spec-type draft-mtp` | Uses the embedded MTP head. `draft-dflash2` uses a separate DFlash2 draft file from `dflashRelativePath`. |
+| `mtpDraftMax` | `1` | `--spec-draft-n-max 1` | Maximum draft tokens for embedded MTP. |
+| `ubatchSize` | `256` | `-ub 256` | Physical microbatch size. 512 was the earlier setting. |
+| `maxRamGB` | unchanged (repo default 8) | Windows working-set limit | Not part of the tuned profile. See the RAM tradeoff below. |
+
+Other keys added for the coding profile: `parallelSlots` (the tuned run used 2 slots with one shared
+131,072-token KV pool), `cacheRamMiB`, `ctxCheckpoints`, `checkpointMinStep`, `slotPromptSimilarity`,
+`batchSize`, `vision`, `mmprojRelativePath`, `loraRelativePath` and `dflashRelativePath`.
+
+### Which GPUs get the tuned profile
+
+| GPU memory | Default loading and draft settings | Test status |
+| --- | --- | --- |
+| 24 GB class (20 GB to under 32 GB) | `loadMode` none, `lazyMode` off, `fit` off, `specType` draft-mtp, `mtpDraftMax` 1, `ubatchSize` 256, bundled Engram | Measured on one RTX 3090 24 GB |
+| 16 GB | `loadMode` mmap, `lazyMode` on, `specType` draft-mtp, `mtpDraftMax` 2, `ubatchSize` 512 | Tuned profile UNTESTED |
+| 12 GB | same as 16 GB | Tuned profile UNTESTED |
+| 8 GB | same as 16 GB | Tuned profile UNTESTED |
+| 32 GB or more | same as 16 GB | Tuned profile UNTESTED |
+
+The installer picks these defaults from the detected GPU memory. If `qwen.config.json` already has these keys,
+the installer keeps your values.
+
+### RAM tradeoff
+
+Resident loading (`loadMode` none, `lazyMode` off) keeps the bundled Engram in system RAM. In the benchmark the
+server's peak working set was about 16.5 GiB without a RAM cap. The Windows working-set cap (`maxRamGB`) limits how
+much physical RAM the server may hold. The repo default stays 8 GB. With an 8 GB cap, Windows can move mapped
+model pages out of RAM, so part of the resident-loading speed gain can be lost. This combination (tuned profile plus
+an 8 GB cap) was not benchmarked. If you want the full tuned speed and have spare RAM, set `maxRamGB` to 0. If you
+need RAM for other programs, keep 8.
+
+To change these settings: stop the server with `qwen-stop`, edit `qwen.config.json`, then start it with `qwen-start`.
+
 ## Select initial values
 
 | GPU memory | Context length in tokens | MoE layers on the CPU | Test status |
@@ -30,7 +93,7 @@ The smaller configurations can still exceed the available memory. CPU offload al
 8. Complete the [installation check](windows.md#check-the-installation).
 9. If you use the Mac CLI, run the Mac installer again with the same `--context` value.
 
-The installer updates the server settings, the CLI profile, and both copies of the model catalog. The measured auto-compact limit was 110,000 tokens with a context length of 131,072. Other limits are estimates.
+The installer updates the server settings, the CLI profile, and both copies of the model catalog. The coding profile compacts at 96,000 tokens for a 131,072-token window and at 49,000 for a 65,536-token window.
 
 ## Change CPU offload or the RAM limit
 
@@ -48,7 +111,7 @@ The installer updates the server settings, the CLI profile, and both copies of t
 | `gpuLayers` | Number of layers for the GPU. The tested setting is 99. |
 | `maxRamGB` | Maximum physical working set for the hidden server process, in GB. Use 0 to disable this limit. |
 | `thinking` | Selects the thinking sampler when true. |
-| `mtp` | Enables MTP speculative decoding when true. |
+| `mtp` | Enables the configured speculative decoding mode when true. |
 
 On the test PC, an 8 GB working-set limit reduced the working set from approximately 20 GB. Generation speed decreased from approximately 122 to 110 tokens per second. This setting limits resident RAM.
 
@@ -67,7 +130,7 @@ Keep `-ot per_layer_token_embd=CPU` for the tested model. The second shard conta
 
 The first five rows use a context length of 131072. The last CPU measurement records all 41 layers. The test record does not give the exact command for that row.
 
-The tested server uses flash attention, a `q8_0` KV cache, memory mapping, and lazy loading. MTP uses two draft tokens. The recorded draft acceptance was approximately 0.65.
+These earlier measurements used flash attention, a `q8_0` KV cache, memory mapping, and lazy loading, with two MTP draft tokens. The tuned 24 GB profile above replaces memory mapping and lazy loading with resident loading and uses one MTP draft token. The recorded draft acceptance was approximately 0.65.
 
 ## Set a GPU power limit
 
